@@ -12,6 +12,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
@@ -57,6 +59,9 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private TextView usbBridgeStatus;
     private Button usbBridgePermissionButton;
     private Button usbBridgeRumbleButton;
+    private Button wiredInputTestButton;
+    private TextView wiredInputStatus;
+    private boolean wiredInputTestActive;
     private TextView statusTitle;
     private TextView statusDetails;
     private TextView batteryView;
@@ -159,6 +164,19 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 view -> testWiredRumble());
         usbBridgeActions.addView(usbBridgeRumbleButton, weightedWithMargin());
         usbBridge.addView(usbBridgeActions);
+        wiredInputTestButton = actionButton("Start controller input test", false, view -> {
+            wiredInputTestActive = !wiredInputTestActive;
+            wiredInputTestButton.setText(wiredInputTestActive ?
+                    "Stop controller input test" : "Start controller input test");
+            wiredInputStatus.setText(wiredInputTestActive ?
+                    "Input test active: move sticks/triggers and press controller buttons. " +
+                            "Gamepad events are captured by this screen until you stop the test." :
+                    "Controller input test is off.");
+        });
+        usbBridge.addView(wiredInputTestButton, match(dp(4)));
+        wiredInputStatus = text("Controller input test is off.", 13, TEXT_SECONDARY);
+        wiredInputStatus.setPadding(0, dp(4), 0, 0);
+        usbBridge.addView(wiredInputStatus);
         root.addView(usbBridge, match(dp(12)));
 
         LinearLayout connection = card();
@@ -364,8 +382,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         output.addView(colorSlider("Red", 0, value -> red = value));
         output.addView(colorSlider("Green", 80, value -> green = value));
         output.addView(colorSlider("Blue", 255, value -> blue = value));
-        output.addView(actionButton("Apply light color", false, view ->
-                DualSenseBridge.sendLed((byte) red, (byte) green, (byte) blue)), match(dp(8)));
+        output.addView(actionButton("Apply light color", false, view -> applyTestColor()), match(dp(8)));
 
         String[] modes = {"Off", "Resistance", "Vibration"};
         Spinner leftTrigger = spinner(modes);
@@ -377,7 +394,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         strength.setProgress(60);
         output.addView(labelled("Trigger strength", strength));
         output.addView(actionButton("Apply adaptive triggers", false, view ->
-                DualSenseBridge.setAdaptiveTriggers(leftTrigger.getSelectedItemPosition(),
+                applyTestAdaptiveTriggers(leftTrigger.getSelectedItemPosition(),
                         rightTrigger.getSelectedItemPosition(), strength.getProgress())), match(dp(8)));
 
         LinearLayout rumble = horizontal();
@@ -551,9 +568,59 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         if (panel == microphoneTestPanel) refresh();
     }
 
+    private boolean useWiredTestPath() {
+        return !DualSenseBridge.getControllerConnected() && !findWiredUsbBridges().isEmpty();
+    }
+
+    private void applyTestColor() {
+        if (useWiredTestPath()) {
+            DualSenseWiredOutput.sendLed((byte) red, (byte) green, (byte) blue);
+        } else {
+            DualSenseBridge.sendLed((byte) red, (byte) green, (byte) blue);
+        }
+    }
+
+    private void applyTestAdaptiveTriggers(int leftMode, int rightMode, int strength) {
+        if (useWiredTestPath()) {
+            DualSenseWiredOutput.setTestAdaptiveTriggers(leftMode, rightMode, strength);
+        } else {
+            DualSenseBridge.setAdaptiveTriggers(leftMode, rightMode, strength);
+        }
+    }
+
     private void testRumble(int low, int high) {
-        DualSenseBridge.sendRumble((short) (low << 8), (short) (high << 8));
-        mainHandler.postDelayed(() -> DualSenseBridge.sendRumble((short) 0, (short) 0), 500);
+        if (useWiredTestPath()) {
+            DualSenseWiredOutput.sendRumble((short) (low << 8), (short) (high << 8));
+            mainHandler.postDelayed(() -> DualSenseWiredOutput.sendRumble((short) 0, (short) 0), 500);
+        } else {
+            DualSenseBridge.sendRumble((short) (low << 8), (short) (high << 8));
+            mainHandler.postDelayed(() -> DualSenseBridge.sendRumble((short) 0, (short) 0), 500);
+        }
+    }
+
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if (!wiredInputTestActive) return super.onGenericMotionEvent(event);
+        String value = String.format(Locale.US,
+                "Sticks  L %.2f,%.2f  R %.2f,%.2f\nTriggers  L %.2f  R %.2f\nHat %.0f,%.0f",
+                event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y),
+                event.getAxisValue(MotionEvent.AXIS_RX), event.getAxisValue(MotionEvent.AXIS_RY),
+                event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+                event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y));
+        wiredInputStatus.setText(value);
+        return true;
+    }
+
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (!wiredInputTestActive) return super.onKeyDown(keyCode, event);
+        wiredInputStatus.setText("Button pressed: " + KeyEvent.keyCodeToString(keyCode) +
+                "\nMove sticks/triggers or press another button.");
+        return true;
+    }
+
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (!wiredInputTestActive) return super.onKeyUp(keyCode, event);
+        wiredInputStatus.setText("Button released: " + KeyEvent.keyCodeToString(keyCode));
+        return true;
     }
 
     private void testWiredRumble() {

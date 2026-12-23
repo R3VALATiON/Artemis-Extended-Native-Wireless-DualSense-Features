@@ -227,6 +227,31 @@ object DualSenseWiredOutput {
         it.copy(leftTriggerEffect = leftEffect, rightTriggerEffect = rightEffect)
     }
 
+    /** Manual settings-screen trigger modes; 0=off, 1=resistance, 2=vibration. */
+    @JvmStatic fun setTestAdaptiveTriggers(leftMode: Int, rightMode: Int, strengthPercent: Int): Boolean {
+        if (!initialized) return false
+        val strength = strengthPercent.coerceIn(0, 100) * 255 / 100
+        fun effect(mode: Int): ByteArray? = when (mode) {
+            1 -> ByteArray(11).also {
+                it[0] = 0x01
+                it[2] = strength.toByte()
+            }
+            2 -> ByteArray(11).also {
+                val amplitude = (strengthPercent.coerceIn(0, 100) * 7 / 100).coerceAtLeast(1)
+                it[0] = 0x27
+                it[1] = 0xff.toByte()
+                it[2] = 0x03
+                it[3] = (amplitude or (amplitude shl 3)).toByte()
+                it[4] = 0x40
+                it[5] = 0x04
+            }
+            else -> null
+        }
+        val left = effect(leftMode)
+        val right = effect(rightMode)
+        return update { it.copy(leftTriggerEffect = left, rightTriggerEffect = right) }
+    }
+
     private fun update(transform: (DualSenseOutputConfig) -> DualSenseOutputConfig): Boolean {
         if (!initialized) return false
         synchronized(stateLock) { state = transform(state) }
@@ -260,20 +285,35 @@ object DualSenseWiredOutput {
             it.interfaceClass == UsbConstants.USB_CLASS_HID
         } ?: return
         val connection = usbManager.openDevice(device) ?: return
+        var claimed = false
         try {
-            // Send the HID output report over endpoint zero without claiming the
-            // interface. claimInterface(..., true) detaches Android's hid-playstation
-            // driver and makes the controller disappear/reappear for every report.
+            // Android usbhid owns HID interface 3 and rejects class requests with
+            // EBUSY until we claim it. Claim only for this short settings/test
+            // transfer and release immediately so Android can reattach input.
+            claimed = connection.claimInterface(hid, true)
+            if (!claimed) {
+                LimeLog.warning("DualSense wired HID output failed: could not claim HID interface")
+                return
+            }
+            // SET_REPORT carries the report ID in wValue; its data stage contains
+            // only the report body. DS5_Bridge's tud_hid_set_report_cb (src/main.cpp,
+            // SundayMoments/DS5_Bridge, derived from awalol/DS5Dongle) documents
+            // that TinyUSB strips the report ID here, as Windows HID stacks do.
+            // Sending report[0] again shifts every field by one byte.
+            val payload = report.copyOfRange(1, report.size)
             val sent = connection.controlTransfer(
                 UsbConstants.USB_DIR_OUT or UsbConstants.USB_TYPE_CLASS or 0x01,
                 0x09, (0x02 shl 8) or 0x02, hid.id,
-                report, report.size, 250)
-            if (sent != report.size) {
-                LimeLog.warning("DualSense wired HID output failed: $sent/${report.size}")
+                payload, payload.size, 250)
+            if (sent != payload.size) {
+                LimeLog.warning("DualSense wired HID output failed: $sent/${payload.size}")
             }
         } catch (e: Throwable) {
             LimeLog.warning("DualSense wired HID output error: ${e.message}")
         } finally {
+            if (claimed) {
+                try { connection.releaseInterface(hid) } catch (_: Throwable) { }
+            }
             connection.close()
         }
     }
