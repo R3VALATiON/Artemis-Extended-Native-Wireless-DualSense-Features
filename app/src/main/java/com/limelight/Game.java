@@ -181,6 +181,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private boolean nativeFeedbackRequested;
     private volatile int nativeFeedbackRequestId;
     private long nativeFeedbackLastSentMs;
+    private long nativeFeedbackNextAttemptMs;
     private volatile long nativeFeedbackLastAckMs;
     private volatile boolean nativeFeedbackAckEnabled;
     private volatile int effectiveStreamBitrate;
@@ -196,11 +197,17 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                     prefs.getBoolean(com.limelight.dualsense.NativeFeedbackPolicy.NATIVE_CONTROLLER_PREF, true),
                     !"off".equals(prefConfig.dualSenseAudioMode), effectiveStreamBitrate,
                     nativeFeedbackConnectionPoor, rtt, now);
-            if (now - nativeFeedbackLastSentMs >= 2000 || enabled != nativeFeedbackRequested) {
-                nativeFeedbackRequested = enabled;
-                nativeFeedbackRequestId = (nativeFeedbackRequestId + 1) & 0xffff;
-                MoonBridge.sendDualSenseFeedbackPolicy(enabled, nativeFeedbackRequestId);
-                nativeFeedbackLastSentMs = now;
+            if (now >= nativeFeedbackNextAttemptMs &&
+                    (now - nativeFeedbackLastSentMs >= 2000 || enabled != nativeFeedbackRequested)) {
+                int requestId = (nativeFeedbackRequestId + 1) & 0xffff;
+                if (MoonBridge.sendDualSenseFeedbackPolicy(enabled, requestId) > 0) {
+                    nativeFeedbackRequested = enabled;
+                    nativeFeedbackRequestId = requestId;
+                    nativeFeedbackLastSentMs = now;
+                }
+                // Failed sends do not advance the request ID/state; retry with
+                // a bounded two-second backoff instead of pretending success.
+                nativeFeedbackNextAttemptMs = now + 2000;
             }
             DualSenseAudioBridge.setNetworkAllowed(enabled && nativeFeedbackAckEnabled &&
                     now - nativeFeedbackLastAckMs < 6000);
@@ -4214,6 +4221,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 connected = true;
                 connecting = false;
                 nativeFeedbackLastAckMs = nativeFeedbackLastSentMs = 0;
+                nativeFeedbackNextAttemptMs = 0;
                 nativeFeedbackAckEnabled = false;
                 timerHandler.removeCallbacks(nativeFeedbackTick);
                 timerHandler.post(nativeFeedbackTick);
