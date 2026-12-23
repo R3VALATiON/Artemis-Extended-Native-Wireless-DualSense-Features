@@ -59,6 +59,7 @@ object DirectDualSenseBt {
     private val stateDrainScheduled = AtomicBoolean(false)
     private var bridge: DirectDualSenseBtHidBridge? = null
     private var appContext: Context? = null
+    @Volatile private var enabled = true
     private var state = DirectDualSenseBtReportBuilder.PersistentOutputState(
         playerLedBrightness = 0,
         playerLedMask = 0x04,
@@ -105,6 +106,8 @@ object DirectDualSenseBt {
     private var lastAudioDiagnosticsNs = 0L
 
     @JvmStatic fun initialize(context: Context) {
+        enabled = BridgeFeatureFlags.customBridgeEnabled(context.applicationContext)
+        if (!enabled) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || initialized) return
         synchronized(lock) {
             if (initialized) return
@@ -135,7 +138,7 @@ object DirectDualSenseBt {
      * the proxy unconnected or fail before the callback is ever delivered.
      */
     @JvmStatic fun warmUp(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !permissionGranted(context)) return
+        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !permissionGranted(context)) return
         val active = bridge ?: return
         val status = runCatching { active.getStatus(true) }.getOrNull() ?: return
         if (!status.proxyReady) active.start()
@@ -148,7 +151,7 @@ object DirectDualSenseBt {
 
     /** Physical Android HID connection, independent of bridge route priority. */
     @JvmStatic fun isDirectHidConnected(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
         val active = bridge ?: return false
         if (!permissionGranted(context)) return false
         val now = SystemClock.elapsedRealtime()
@@ -178,7 +181,7 @@ object DirectDualSenseBt {
     }
 
     @JvmStatic fun isBluetoothDualSenseInput(device: InputDevice?): Boolean {
-        if (device == null || device.vendorId != 0x054c ||
+        if (!enabled || device == null || device.vendorId != 0x054c ||
             (device.productId != 0x0ce6 && device.productId != 0x0df2)) return false
         val description = runCatching { device.toString() }.getOrDefault("")
         return description.contains("bluetoothAddress=", ignoreCase = true) ||

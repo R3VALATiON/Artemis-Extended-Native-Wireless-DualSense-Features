@@ -192,6 +192,7 @@ object DualSenseBridge {
     }
 
     @JvmStatic fun initialize(context: Context) {
+        if (!BridgeFeatureFlags.customBridgeEnabled(context.applicationContext)) return
         if (initialized) return
         synchronized(this) {
             if (initialized) return
@@ -224,6 +225,7 @@ object DualSenseBridge {
             if (activity == null) return
             initialize(activity)
         }
+        if (!initialized) return
         val all = usbManager.deviceList.values.toList()
         val found = all.firstOrNull(HciUsbController::looksLikeBluetoothHci)
             ?: all.firstOrNull(HciUsbController::hasHciEndpointLayout)

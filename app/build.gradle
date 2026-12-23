@@ -14,6 +14,8 @@ android {
 
         versionName "20.2.6-personal-dev-0.2.0"
         versionCode = 57
+        // Empty for normal builds; "native" or "bridge" for the two A/B test APKs.
+        buildConfigField "String", "AB_MODE", "\"${project.findProperty('artemisAbMode') ?: ''}\""
 
         // Generate native debug symbols to allow Google Play to symbolicate our native crashes
         ndk.debugSymbolLevel = 'FULL'

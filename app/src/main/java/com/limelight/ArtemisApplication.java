@@ -8,11 +8,13 @@ import com.limelight.dualsense.DualSenseBridge;
 import com.limelight.dualsense.DualSenseAudioBridge;
 import com.limelight.dualsense.DualSenseWiredOutput;
 import com.limelight.dualsense.DirectDualSenseBt;
+import com.limelight.dualsense.AbTestMode;
 
 public class ArtemisApplication extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        AbTestMode.applyDefaults(this);
         DualSenseBridge.initialize(this);
         DualSenseAudioBridge.initialize(this);
         DualSenseWiredOutput.initialize(this);

@@ -109,6 +109,7 @@ object DualSenseWiredOutput {
     }
 
     @JvmStatic fun initialize(context: Context) {
+        if (!BridgeFeatureFlags.customBridgeEnabled(context.applicationContext)) return
         if (initialized) return
         synchronized(this) {
             if (initialized) return
