@@ -74,6 +74,16 @@ object TabletVibrationSensorMonitor {
         return summarize()
     }
 
+    /** Returns the current window summary and clears sample buffers while still listening. */
+    @JvmStatic fun snapshotAndReset(): String {
+        val summary = summarize()
+        synchronized(lock) {
+            accelMagnitude.clear()
+            gyroMagnitude.clear()
+        }
+        return summary
+    }
+
     @JvmStatic fun summarize(): String {
         val accel: FloatArray
         val gyro: FloatArray
