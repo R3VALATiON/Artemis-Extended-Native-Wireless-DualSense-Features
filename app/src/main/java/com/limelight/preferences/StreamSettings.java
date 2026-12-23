@@ -644,6 +644,8 @@ public class StreamSettings extends AppCompatActivity {
 
         public void initializePreferences() {
 
+            addPreferencesFromResource(R.xml.preferences);
+            PreferenceScreen screen = getPreferenceScreen();
             Preference recovery = findPreference("dualsense_recovery_center");
             if (recovery != null) {
                 recovery.setOnPreferenceClickListener(preference -> {
@@ -652,8 +654,6 @@ public class StreamSettings extends AppCompatActivity {
                     return true;
                 });
             }
-            addPreferencesFromResource(R.xml.preferences);
-            PreferenceScreen screen = getPreferenceScreen();
 
             AppCompatActivity activity = (AppCompatActivity) requireActivity();
             PackageManager pm = activity.getPackageManager();
