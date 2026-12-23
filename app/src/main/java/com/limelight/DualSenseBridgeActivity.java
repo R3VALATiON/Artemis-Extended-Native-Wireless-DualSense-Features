@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
 import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -56,11 +57,14 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private LinearLayout diagnosticsPanel;
     private LinearLayout toolsPanel;
     private LinearLayout microphoneTestPanel;
+    private LinearLayout wiredDiagnosticsPanel;
     private TextView usbBridgeStatus;
     private Button usbBridgePermissionButton;
     private Button usbBridgeRumbleButton;
     private Button wiredInputTestButton;
     private TextView wiredInputStatus;
+    private TextView wiredDiagnosticsView;
+    private ScrollView wiredDiagnosticsScroll;
     private boolean wiredInputTestActive;
     private TextView statusTitle;
     private TextView statusDetails;
@@ -143,8 +147,9 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         root.addView(beta, wrapStart());
 
         LinearLayout usbBridge = card();
-        usbBridge.addView(panelHeader("DualSense wired USB controllers",
-                "Direct USB controllers and DS5_Bridge / DS5Dongle-style adapters", usbBridge));
+        usbBridge.addView(panelHeaderWithDiagnostics("DualSense wired USB controllers",
+                "Direct USB controllers and DS5_Bridge / DS5Dongle-style adapters", usbBridge,
+                v -> toggleWiredDiagnostics()));
         TextView usbBridgeHint = text(
                 "Wired DualSense controllers and bridge adapters that present themselves as a standard wired DualSense-compatible USB device are handled here through Artemis's direct USB controller path. DS5_Bridge and DS5Dongle-style adapters pair with the controller themselves; they do not need a Bluetooth HCI dongle or HCI profile.",
                 13, TEXT_SECONDARY);
@@ -178,6 +183,23 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         wiredInputStatus.setPadding(0, dp(4), 0, 0);
         usbBridge.addView(wiredInputStatus);
         root.addView(usbBridge, match(dp(12)));
+
+        wiredDiagnosticsPanel = card();
+        wiredDiagnosticsPanel.setVisibility(View.GONE);
+        wiredDiagnosticsPanel.addView(panelHeader("Wired USB connection diagnostics",
+                "Android USB state, HID transport counters and recent events", wiredDiagnosticsPanel));
+        wiredDiagnosticsView = text("", 11, TEXT_SECONDARY);
+        wiredDiagnosticsView.setTypeface(Typeface.MONOSPACE);
+        wiredDiagnosticsView.setTextIsSelectable(true);
+        wiredDiagnosticsView.setPadding(0, dp(8), 0, dp(8));
+        wiredDiagnosticsScroll = new ScrollView(this);
+        wiredDiagnosticsScroll.setFillViewport(true);
+        wiredDiagnosticsScroll.setNestedScrollingEnabled(true);
+        wiredDiagnosticsScroll.addView(wiredDiagnosticsView, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        wiredDiagnosticsPanel.addView(wiredDiagnosticsScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(240)));
+        root.addView(wiredDiagnosticsPanel, match(dp(8)));
 
         LinearLayout connection = card();
         LinearLayout stateRow = horizontal();
@@ -410,6 +432,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         if (statusTitle == null) return;
         refreshMicrophoneTest();
         refreshUsbBridgeCard();
+        refreshWiredDiagnostics();
         if (DualSenseController.hasActiveController()) {
             long age = DualSenseController.getActiveInputAgeMs();
             int percent = DualSenseController.getActiveBatteryPercent();
@@ -516,10 +539,12 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     }
 
     private void scheduleMicrophoneTestRefresh() {
-        if (microphoneTestPanel != null &&
+        if ((microphoneTestPanel != null &&
                 (microphoneTestPanel.getVisibility() == View.VISIBLE ||
                         (DualSenseBluetoothMicrophoneTest.isRecording() ||
-                                DualSenseBluetoothMicrophoneTest.isLiveMonitoring()))) {
+                                DualSenseBluetoothMicrophoneTest.isLiveMonitoring()))) ||
+                (wiredDiagnosticsPanel != null &&
+                        wiredDiagnosticsPanel.getVisibility() == View.VISIBLE)) {
             mainHandler.removeCallbacks(refreshRunnable);
             mainHandler.postDelayed(refreshRunnable, 250L);
         }
@@ -547,6 +572,23 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         labels.addView(heading);
         labels.addView(text(subtitle, 12, TEXT_SECONDARY));
         row.addView(labels, weighted());
+        row.addView(iconButton(android.R.drawable.ic_menu_close_clear_cancel,
+                "Close", v -> panel.setVisibility(View.GONE)));
+        return row;
+    }
+
+    private View panelHeaderWithDiagnostics(String title, String subtitle, View panel,
+                                            View.OnClickListener diagnosticsAction) {
+        LinearLayout row = horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout labels = vertical();
+        TextView heading = text(title, 18, Color.WHITE);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        labels.addView(heading);
+        labels.addView(text(subtitle, 12, TEXT_SECONDARY));
+        row.addView(labels, weighted());
+        row.addView(iconButton(android.R.drawable.ic_menu_info_details,
+                "Wired USB connection diagnostics", diagnosticsAction));
         row.addView(iconButton(android.R.drawable.ic_menu_close_clear_cancel,
                 "Close", v -> panel.setVisibility(View.GONE)));
         return row;
@@ -643,6 +685,84 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         return result;
     }
 
+    private void toggleWiredDiagnostics() {
+        togglePanel(wiredDiagnosticsPanel);
+        if (wiredDiagnosticsPanel.getVisibility() == View.VISIBLE) {
+            refreshWiredDiagnostics();
+            mainHandler.postDelayed(() -> {
+                if (pageScroll != null) pageScroll.smoothScrollTo(0, Math.max(0, wiredDiagnosticsPanel.getTop()));
+            }, 100);
+            mainHandler.removeCallbacks(refreshRunnable);
+            mainHandler.postDelayed(refreshRunnable, 250L);
+        }
+    }
+
+    private String interfaceClassName(int interfaceClass) {
+        switch (interfaceClass) {
+            case UsbConstants.USB_CLASS_AUDIO: return "AUDIO";
+            case UsbConstants.USB_CLASS_HID: return "HID";
+            case UsbConstants.USB_CLASS_HUB: return "HUB";
+            case UsbConstants.USB_CLASS_VENDOR_SPEC: return "VENDOR";
+            default: return "CLASS_" + interfaceClass;
+        }
+    }
+
+    private void refreshWiredDiagnostics() {
+        if (wiredDiagnosticsView == null || wiredDiagnosticsPanel.getVisibility() != View.VISIBLE) return;
+        UsbManager manager = (UsbManager) getSystemService(Context.USB_SERVICE);
+        List<UsbDevice> bridges = findWiredUsbBridges();
+        StringBuilder out = new StringBuilder();
+        out.append("Wired USB diagnostics · ")
+                .append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                        .format(new java.util.Date())).append('\n');
+        out.append("Android USB host enumerated matching DualSense devices: ")
+                .append(bridges.size()).append('\n');
+        if (manager != null) {
+            out.append("UsbManager total devices: ").append(manager.getDeviceList().size()).append('\n');
+        }
+        for (UsbDevice device : bridges) {
+            out.append('\n').append(device.getProductName() != null ? device.getProductName() : "DualSense USB device")
+                    .append(" · ").append(String.format(Locale.US, "%04x:%04x",
+                            device.getVendorId(), device.getProductId())).append('\n');
+            out.append("  node: ").append(device.getDeviceName()).append('\n');
+            out.append("  permission: ")
+                    .append(manager != null && manager.hasPermission(device) ? "granted" : "not granted")
+                    .append("\n  interfaces: ").append(device.getInterfaceCount()).append('\n');
+            for (int i = 0; i < device.getInterfaceCount(); i++) {
+                android.hardware.usb.UsbInterface intf = device.getInterface(i);
+                out.append("    [").append(intf.getId()).append("] ")
+                        .append(interfaceClassName(intf.getInterfaceClass()))
+                        .append(String.format(Locale.US, " class=%02x sub=%02x proto=%02x endpoints=%d",
+                                intf.getInterfaceClass(), intf.getInterfaceSubclass(),
+                                intf.getInterfaceProtocol(), intf.getEndpointCount())).append('\n');
+            }
+        }
+        if (bridges.isEmpty()) {
+            out.append("No wired DualSense USB controller currently enumerated.\n");
+        }
+        out.append('\n').append(DualSenseWiredOutput.getDiagnostics()).append('\n');
+        if (DualSenseController.hasActiveController()) {
+            out.append("\nRaw USB driver: ACTIVE\n")
+                    .append("Input packets: ").append(DualSenseController.getActiveInputPacketCount())
+                    .append(" · input age ").append(Math.max(0, DualSenseController.getActiveInputAgeMs()))
+                    .append(" ms · read errors ").append(DualSenseController.getActiveInputReadErrors()).append('\n');
+        } else {
+            out.append("\nRaw USB driver: inactive (Android input device owns HID until a stream claims it)\n");
+        }
+        out.append("Owner: ").append(canClaimWiredByPid(bridges)).append('\n');
+        out.append("Audio/HD haptics: ").append(DualSenseAudioBridge.diagnostics()).append('\n');
+        out.append("\n== Recent wired USB events ==\n")
+                .append(DualSenseWiredOutput.getEventLog()).append('\n');
+        wiredDiagnosticsView.setText(out.toString());
+    }
+
+    private String canClaimWiredByPid(List<UsbDevice> devices) {
+        for (UsbDevice d : devices) {
+            if (DualSenseController.canClaimDevice(d)) return "direct raw USB driver eligible";
+        }
+        return "not eligible";
+    }
+
     private void refreshUsbBridgeCard() {
         if (usbBridgeStatus == null || usbBridgePermissionButton == null || usbBridgeRumbleButton == null) return;
         UsbManager manager = (UsbManager) getSystemService(Context.USB_SERVICE);
@@ -655,6 +775,20 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         signature.append("active=").append(DualSenseController.hasActiveController());
         if (signature.toString().equals(lastUsbBridgeSignature)) return;
         lastUsbBridgeSignature = signature.toString();
+        if (bridges.isEmpty()) {
+            DualSenseWiredOutput.recordDiagnosticEvent("USB enumeration: no wired DualSense controller");
+        } else {
+            StringBuilder event = new StringBuilder("USB enumeration: ");
+            for (UsbDevice device : bridges) {
+                event.append(device.getProductName() != null ? device.getProductName() : "DualSense")
+                        .append(' ').append(String.format(Locale.US, "%04x:%04x",
+                                device.getVendorId(), device.getProductId()))
+                        .append(manager != null && manager.hasPermission(device) ?
+                                " permission=granted" : " permission=missing")
+                        .append(" interfaces=").append(device.getInterfaceCount()).append("; ");
+            }
+            DualSenseWiredOutput.recordDiagnosticEvent(event.toString());
+        }
         if (bridges.isEmpty()) {
             usbBridgeStatus.setText("No wired DualSense USB controller detected.\n" +
                     "Connect the controller or a DS5_Bridge/DS5Dongle-style adapter directly as a USB host device. " +

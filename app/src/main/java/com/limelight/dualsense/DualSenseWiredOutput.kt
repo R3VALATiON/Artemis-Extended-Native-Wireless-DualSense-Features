@@ -9,10 +9,15 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.SystemClock
 import com.example.usbbtonandroid.DualSenseOutputConfig
 import com.example.usbbtonandroid.DualSenseRumbleProtocol
 import com.limelight.LimeLog
 import com.limelight.binding.input.driver.DualSenseController
+import java.text.SimpleDateFormat
+import java.util.ArrayDeque
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /** Native HID feedback transport for a DualSense connected directly over USB. */
@@ -39,17 +44,63 @@ object DualSenseWiredOutput {
     // even while the host updates player LEDs, triggers, or lightbar state.
     private var microphoneMuted = false
     @Volatile private var nativeAudioRouteActive = false
+    private val diagnosticLock = Any()
+    private val diagnosticEvents = ArrayDeque<String>()
+    private var outputAttempts = 0L
+    private var outputSuccesses = 0L
+    private var outputFailures = 0L
+    private var lastOutputAtMs = 0L
+    private var lastOutputResult = "no output attempted yet"
+
+    private fun recordEventLocked(message: String) {
+        val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+        while (diagnosticEvents.size >= 80) diagnosticEvents.removeFirst()
+        diagnosticEvents.addLast("$stamp $message")
+    }
+
+    private fun noteOutput(success: Boolean, detail: String, recordEvent: Boolean = false) {
+        synchronized(diagnosticLock) {
+            outputAttempts++
+            if (success) outputSuccesses++ else outputFailures++
+            lastOutputAtMs = SystemClock.elapsedRealtime()
+            lastOutputResult = detail
+            if (recordEvent || !success) recordEventLocked((if (success) "OK " else "FAILED ") + detail)
+        }
+    }
+
+    @JvmStatic fun recordDiagnosticEvent(message: String) {
+        synchronized(diagnosticLock) { recordEventLocked(message) }
+    }
+
+    @JvmStatic fun getDiagnostics(): String = synchronized(diagnosticLock) {
+        val age = if (lastOutputAtMs == 0L) "never" else "${SystemClock.elapsedRealtime() - lastOutputAtMs} ms ago"
+        "Wired HID output transport: initialized=$initialized\n" +
+            "HID output attempts=$outputAttempts success=$outputSuccesses failed=$outputFailures\n" +
+            "Last output: $lastOutputResult ($age)\n" +
+            "Permission request pending=$permissionRequestPending; native audio route active=$nativeAudioRouteActive\n" +
+            "Rumble mode: ${if (improvedRumble) "improved v2" else "legacy v1"}"
+    }
+
+    @JvmStatic fun getEventLog(): String = synchronized(diagnosticLock) {
+        if (diagnosticEvents.isEmpty()) "(no wired USB events recorded yet)"
+        else diagnosticEvents.joinToString("\n")
+    }
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 ACTION_USB_PERMISSION -> {
                     permissionRequestPending = false
-                    if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    recordDiagnosticEvent(if (granted) "USB permission granted" else "USB permission denied")
+                    if (granted) {
                         sendCurrentState()
                     }
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> requestUsbPermissionIfNeeded()
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    recordDiagnosticEvent("USB device attached")
+                    requestUsbPermissionIfNeeded()
+                }
             }
         }
     }
@@ -83,12 +134,15 @@ object DualSenseWiredOutput {
         val intent = Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName)
         val pending = PendingIntent.getBroadcast(appContext, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-        try {
-            usbManager.requestPermission(device, pending)
-        } catch (e: Throwable) {
-            permissionRequestPending = false
-            LimeLog.warning("DualSense USB permission request failed: ${e.message}")
-        }
+            try {
+                usbManager.requestPermission(device, pending)
+                recordDiagnosticEvent("Requested USB permission for " +
+                        (device.productName ?: "DualSense USB device"))
+            } catch (e: Throwable) {
+                permissionRequestPending = false
+                LimeLog.warning("DualSense USB permission request failed: ${e.message}")
+                recordDiagnosticEvent("USB permission request failed: ${e.message}")
+            }
     }
 
     @JvmStatic fun isDirectDualSense(vendorId: Int, productId: Int): Boolean =
@@ -274,17 +328,31 @@ object DualSenseWiredOutput {
             // separate wake report after every merged HID output. LED, trigger,
             // and host feedback reports can otherwise leave the DSP path asleep.
             if (nativeAudioRouteActive) sendMusicRumbleWake()
+            noteOutput(true, "interrupt OUT via active raw USB driver")
             return
         }
-        val device = findDevice() ?: return
+        val device = findDevice()
+        if (device == null) {
+            noteOutput(false, "no matching Sony USB device")
+            return
+        }
         if (!usbManager.hasPermission(device)) {
+            noteOutput(false, "USB permission not granted", true)
             requestPermission(device)
             return
         }
         val hid = (0 until device.interfaceCount).map { device.getInterface(it) }.firstOrNull {
             it.interfaceClass == UsbConstants.USB_CLASS_HID
-        } ?: return
-        val connection = usbManager.openDevice(device) ?: return
+        }
+        if (hid == null) {
+            noteOutput(false, "no HID interface found on USB device", true)
+            return
+        }
+        val connection = usbManager.openDevice(device)
+        if (connection == null) {
+            noteOutput(false, "UsbManager.openDevice returned null", true)
+            return
+        }
         var claimed = false
         try {
             // Android usbhid owns HID interface 3 and rejects class requests with
@@ -293,6 +361,7 @@ object DualSenseWiredOutput {
             claimed = connection.claimInterface(hid, true)
             if (!claimed) {
                 LimeLog.warning("DualSense wired HID output failed: could not claim HID interface")
+                noteOutput(false, "could not claim HID interface ${hid.id}", true)
                 return
             }
             // SET_REPORT carries the report ID in wValue; its data stage contains
@@ -307,9 +376,13 @@ object DualSenseWiredOutput {
                 payload, payload.size, 250)
             if (sent != payload.size) {
                 LimeLog.warning("DualSense wired HID output failed: $sent/${payload.size}")
+                noteOutput(false, "SET_REPORT HID ${hid.id} returned $sent/${payload.size}", true)
+            } else {
+                noteOutput(true, "SET_REPORT HID ${hid.id} ${payload.size} B", true)
             }
         } catch (e: Throwable) {
             LimeLog.warning("DualSense wired HID output error: ${e.message}")
+            noteOutput(false, "HID output error: ${e.message}", true)
         } finally {
             if (claimed) {
                 try { connection.releaseInterface(hid) } catch (_: Throwable) { }
