@@ -20,6 +20,7 @@ import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.AdapterView;
 import android.widget.Button;
+import android.widget.CompoundButton;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -90,6 +91,13 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private Button usbBridgePermissionButton;
     private Button usbBridgeRumbleButton;
     private Button wiredInputTestButton;
+    private Switch wiredInputTestSwitch;
+    private Switch wiredTriggerTestSwitch;
+    private Spinner wiredTriggerModeSpinner;
+    private Spinner wiredTriggerTargetSpinner;
+    private Switch directBtTriggerTestSwitch;
+    private Spinner directBtTriggerModeSpinner;
+    private Spinner directBtTriggerTargetSpinner;
     private TextView wiredInputStatus;
     private TextView wiredDiagnosticsView;
     private ScrollView wiredDiagnosticsScroll;
@@ -180,7 +188,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
 
         LinearLayout usbBridge = card();
         usbBridge.addView(panelHeaderWithDiagnostics("DualSense wired USB controllers",
-                "Direct USB controllers and DS5_Bridge / DS5Dongle-style adapters", usbBridge,
+                "Test a USB-connected controller or DS5 Bridge adapter", usbBridge,
                 v -> toggleWiredDiagnostics()));
         LinearLayout wiredStateRow = horizontal();
         wiredStateRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -201,10 +209,12 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         wiredStateRow.addView(wiredBatteryView);
         usbBridge.addView(wiredStateRow);
         TextView usbBridgeHint = text(
-                "Wired controllers and DS5_Bridge/DS5Dongle-style adapters use Artemis's direct USB path. They do not need a Bluetooth HCI dongle or HCI profile.",
+                "Connect by USB, or use a DS5 Bridge adapter. No Bluetooth adapter is needed.",
                 12, TEXT_SECONDARY);
         usbBridgeHint.setPadding(0, dp(2), 0, dp(4));
         usbBridge.addView(usbBridgeHint);
+        LinearLayout usbBody = contentColumn();
+        usbBridge.addView(usbBody);
         LinearLayout usbBridgeActions = horizontal();
         usbBridgeActions.addView(actionButton("Refresh", false, view -> refresh()), weightedWithMargin());
         usbBridgePermissionButton = actionButton("Request USB access", false, view -> {
@@ -215,62 +225,60 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         usbBridgeRumbleButton = actionButton("Test wired rumble", false,
                 view -> testWiredRumble());
         usbBridgeActions.addView(usbBridgeRumbleButton, weightedWithMargin());
-        usbBridge.addView(usbBridgeActions);
+        usbBody.addView(usbBridgeActions);
         LinearLayout wiredMotorTests = horizontal();
         wiredMotorTests.addView(actionButton("Left motor only", false,
                 view -> testWiredMotor(true)), weightedWithMargin());
         wiredMotorTests.addView(actionButton("Right motor only", false,
                 view -> testWiredMotor(false)), weightedWithMargin());
-        usbBridge.addView(wiredMotorTests, match(dp(2)));
-        TextView companionHapticsTitle = text("Companion full-band haptics controls", 15, Color.WHITE);
+        usbBody.addView(wiredMotorTests, match(dp(2)));
+        TextView companionHapticsTitle = text("Full-band haptics", 15, Color.WHITE);
         companionHapticsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         companionHapticsTitle.setPadding(0, dp(8), 0, dp(2));
-        usbBridge.addView(companionHapticsTitle);
+        usbBody.addView(companionHapticsTitle);
         companionFrequencyLabel = text("Frequency: 180 Hz", 13, Color.WHITE);
-        usbBridge.addView(companionFrequencyLabel);
+        usbBody.addView(companionFrequencyLabel);
         companionFrequencyBar = slider(360, 140, progress ->
                 companionFrequencyLabel.setText("Frequency: " + (progress + 40) + " Hz"));
-        usbBridge.addView(companionFrequencyBar, new LinearLayout.LayoutParams(
+        usbBody.addView(companionFrequencyBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         companionAmplitudeLabel = text("Amplitude: 85%", 13, Color.WHITE);
         companionAmplitudeLabel.setPadding(0, dp(4), 0, 0);
-        usbBridge.addView(companionAmplitudeLabel);
+        usbBody.addView(companionAmplitudeLabel);
         companionAmplitudeBar = slider(95, 80, progress ->
                 companionAmplitudeLabel.setText("Amplitude: " + (progress + 5) + "%"));
-        usbBridge.addView(companionAmplitudeBar, new LinearLayout.LayoutParams(
+        usbBody.addView(companionAmplitudeBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        usbBridge.addView(actionButton("Test full-band companion haptics", false,
-                view -> startCompanionHapticsTest()), match(dp(2)));
-        LinearLayout companionTriggerTests = horizontal();
-        companionTriggerTests.addView(actionButton("Feedback triggers", false,
-                view -> startCompanionTriggerTest(0, "feedback")), weightedWithMargin());
-        companionTriggerTests.addView(actionButton("Weapon triggers", false,
-                view -> startCompanionTriggerTest(1, "weapon")), weightedWithMargin());
-        companionTriggerTests.addView(actionButton("Vibration triggers", false,
-                view -> startCompanionTriggerTest(2, "vibration")), weightedWithMargin());
-        usbBridge.addView(companionTriggerTests, match(dp(2)));
-        usbBridge.addView(actionButton("Reset companion adaptive triggers", false,
-                view -> resetCompanionAdaptiveTriggers()), match(dp(2)));
-        usbBridge.addView(actionButton("Open companion custom trigger lab", false,
-                view -> togglePanel(companionTriggerLab)), match(dp(2)));
-        wiredInputTestButton = actionButton("Start controller input test", false, view -> {
-            wiredInputTestActive = !wiredInputTestActive;
-            wiredInputTestButton.setText(wiredInputTestActive ?
-                    "Stop controller input test" : "Start controller input test");
-            wiredInputStatus.setText(wiredInputTestActive ?
-                    "Input test active: move sticks/triggers and press controller buttons. " +
-                            "Gamepad events are captured by this screen until you stop the test." :
-                    "Controller input test is off.");
-        });
-        usbBridge.addView(wiredInputTestButton, match(dp(4)));
+        usbBody.addView(centeredActionButton("Test full-band haptics", true,
+                () -> startCompanionHapticsTest()));
+        wiredTriggerTestSwitch = addSwitchRow(usbBody, "Adaptive trigger test",
+                "Test how L2 and R2 feel with a manual effect", false, (button, checked) ->
+                        setWiredCompanionTriggerTest(checked));
+        wiredTriggerModeSpinner = spinner(new String[]{"Feedback", "Weapon", "Vibration"});
+        wiredTriggerTargetSpinner = spinner(new String[]{"Both triggers", "L2 only", "R2 only"});
+        usbBody.addView(selectRow("Effect", wiredTriggerModeSpinner));
+        usbBody.addView(selectRow("Apply to", wiredTriggerTargetSpinner));
+        AdapterView.OnItemSelectedListener wiredTriggerListener = new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (wiredTriggerTestSwitch != null && wiredTriggerTestSwitch.isChecked()) {
+                    setWiredCompanionTriggerTest(true);
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        };
+        wiredTriggerModeSpinner.setOnItemSelectedListener(wiredTriggerListener);
+        wiredTriggerTargetSpinner.setOnItemSelectedListener(wiredTriggerListener);
+        wiredInputTestSwitch = addSwitchRow(usbBody, "Controller input test",
+                "Show live sticks, triggers and buttons below", false, (button, checked) -> {
+                    wiredInputTestActive = checked;
+                    wiredInputStatus.setText(checked ?
+                            "Input test active: move sticks/triggers and press controller buttons." :
+                            "Controller input test is off.");
+                });
         wiredInputStatus = text("Controller input test is off.", 13, TEXT_SECONDARY);
         wiredInputStatus.setPadding(0, dp(4), 0, 0);
-        usbBridge.addView(wiredInputStatus);
+        usbBody.addView(wiredInputStatus);
         root.addView(usbBridge, match(dp(12)));
-
-        companionTriggerLab = buildCompanionTriggerLab();
-        companionTriggerLab.setVisibility(View.GONE);
-        root.addView(companionTriggerLab, match(dp(8)));
 
         wiredDiagnosticsPanel = card();
         wiredDiagnosticsPanel.setVisibility(View.GONE);
@@ -291,7 +299,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
 
         LinearLayout directBt = card();
         directBt.addView(panelHeader("DualSense direct Bluetooth controllers",
-                "Software-only native haptics and triggers for a controller paired directly to Android", directBt));
+                "Use haptics and adaptive triggers with a controller paired to Bluetooth", directBt));
         LinearLayout directBtStateRow = horizontal();
         directBtStateRow.setGravity(Gravity.CENTER_VERTICAL);
         directBtStateRow.setPadding(0, dp(8), 0, dp(2));
@@ -307,32 +315,40 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         directBtTexts.addView(directBtStatusDetails);
         directBtStateRow.addView(directBtTexts, weighted());
         directBt.addView(directBtStateRow);
-        TextView directBtHint = text("No Pico adapter is required: Android BluetoothHidHost carries " +
-                "DS5Dongle-style 0x31/0x32/0x36/0x39 reports directly to the controller. " +
-                "Haptics use the same experimental HID path as the Bluetooth haptics setting.", 12, TEXT_SECONDARY);
+        TextView directBtHint = text("Pair the controller with Android Bluetooth. No Pico or USB adapter is needed.",
+                12, TEXT_SECONDARY);
         directBtHint.setPadding(0, dp(2), 0, dp(4));
         directBt.addView(directBtHint);
-        directBt.addView(actionButton("Test full-band direct Bluetooth haptics", false,
-                view -> startDirectBtHapticsTest()), match(dp(2)));
-        LinearLayout directBtTriggers = horizontal();
-        directBtTriggers.addView(actionButton("Feedback triggers", false,
-                view -> testDirectBtTrigger(0, "feedback")), weightedWithMargin());
-        directBtTriggers.addView(actionButton("Weapon triggers", false,
-                view -> testDirectBtTrigger(1, "weapon")), weightedWithMargin());
-        directBtTriggers.addView(actionButton("Vibration triggers", false,
-                view -> testDirectBtTrigger(2, "vibration")), weightedWithMargin());
-        directBt.addView(directBtTriggers, match(dp(2)));
-        directBt.addView(actionButton("Reset direct Bluetooth adaptive triggers", false,
-                view -> resetDirectBtTriggers()), match(dp(2)));
+        LinearLayout directBtBody = contentColumn();
+        directBt.addView(directBtBody);
+        directBtBody.addView(centeredActionButton("Test full-band haptics", true,
+                () -> startDirectBtHapticsTest()));
+        directBtTriggerTestSwitch = addSwitchRow(directBtBody, "Adaptive trigger test",
+                "Test how L2 and R2 feel with a manual effect", false, (button, checked) ->
+                        setDirectBtTriggerTest(checked));
+        directBtTriggerModeSpinner = spinner(new String[]{"Feedback", "Weapon", "Vibration"});
+        directBtTriggerTargetSpinner = spinner(new String[]{"Both triggers", "L2 only", "R2 only"});
+        directBtBody.addView(selectRow("Effect", directBtTriggerModeSpinner));
+        directBtBody.addView(selectRow("Apply to", directBtTriggerTargetSpinner));
+        AdapterView.OnItemSelectedListener directBtTriggerListener = new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (directBtTriggerTestSwitch != null && directBtTriggerTestSwitch.isChecked()) {
+                    setDirectBtTriggerTest(true);
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        };
+        directBtTriggerModeSpinner.setOnItemSelectedListener(directBtTriggerListener);
+        directBtTriggerTargetSpinner.setOnItemSelectedListener(directBtTriggerListener);
         directBtResult = text("Direct Bluetooth test path idle.", 13, TEXT_SECONDARY);
         directBtResult.setPadding(0, dp(4), 0, dp(2));
-        directBt.addView(directBtResult);
+        directBtBody.addView(directBtResult);
         directBtTriggerLive = text("Live controls: move sticks/triggers or press buttons\n" +
                 "Sticks L 0.00,0.00 | R 0.00,0.00\n" +
                 "Triggers L2 0.00 (0/255) | R2 0.00 (0/255)\nButtons none", 14, Color.WHITE);
         directBtTriggerLive.setTypeface(Typeface.MONOSPACE);
         directBtTriggerLive.setPadding(0, dp(4), 0, dp(2));
-        directBt.addView(directBtTriggerLive);
+        directBtBody.addView(directBtTriggerLive);
         root.addView(directBt, match(dp(12)));
 
         LinearLayout connection = card();
@@ -829,8 +845,8 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 directBtStatusTitle.setText(result ? "DualSense Bluetooth connected" : "No direct Bluetooth DualSense connected");
                 directBtStatusTitle.setTextColor(result ? CONNECTED : Color.WHITE);
                 directBtStatusDetails.setText(result
-                        ? "Android Bluetooth HID · software full-band haptics path ready"
-                        : "Pair the controller directly with Android Bluetooth; no USB bridge is required");
+                        ? "Connected through Android Bluetooth"
+                        : "Pair the controller in Android Bluetooth settings");
             });
         }, "DirectBtSettingsProbe");
         probe.setDaemon(true);
@@ -1013,6 +1029,63 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 refresh();
             }, 2800);
         }, 600);
+    }
+
+    /** Adaptive trigger toggle for the USB DS5_Bridge companion custom-effect path. */
+    private void setWiredCompanionTriggerTest(boolean enabled) {
+        if (!enabled) {
+            if (DualSenseBridgeCompanion.resetAdaptiveTriggers(getApplicationContext())) {
+                wiredInputStatus.setText("Adaptive trigger test off — resetting...");
+                mainHandler.postDelayed(() -> {
+                    wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
+                    refresh();
+                }, 700);
+            } else {
+                wiredInputStatus.setText("Companion is busy; try again.");
+            }
+            return;
+        }
+        int mode = wiredTriggerModeSpinner != null ? wiredTriggerModeSpinner.getSelectedItemPosition() : 0;
+        int target = wiredTriggerTargetSpinner != null ? wiredTriggerTargetSpinner.getSelectedItemPosition() : 0;
+        // Companion custom effects use a start position of 25%, wall/frequency
+        // of 70%, and force of 80%. Mode/target are the user-facing controls.
+        if (DualSenseBridgeCompanion.applyCustomAdaptiveTriggerEffect(
+                getApplicationContext(), mode, target, 25, 70, 80)) {
+            wiredInputStatus.setText("Adaptive trigger test on — applying effect...");
+            mainHandler.postDelayed(() -> {
+                wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
+                refresh();
+            }, 700);
+        } else {
+            wiredInputStatus.setText("Companion is busy; try again.");
+        }
+    }
+
+    /** Adaptive trigger toggle for a controller paired directly to Android Bluetooth. */
+    private void setDirectBtTriggerTest(boolean enabled) {
+        if (!enabled) {
+            boolean ok = DirectDualSenseBtTriggerTest.reset(this);
+            directBtResult.setText(ok
+                    ? "Direct Bluetooth adaptive triggers reset."
+                    : "Direct Bluetooth trigger reset failed: no active direct Bluetooth output");
+            return;
+        }
+        if (!directBtAvailable) {
+            directBtResult.setText("No direct Bluetooth DualSense connected.");
+            return;
+        }
+        int mode = directBtTriggerModeSpinner != null ? directBtTriggerModeSpinner.getSelectedItemPosition() : 0;
+        int target = directBtTriggerTargetSpinner != null ? directBtTriggerTargetSpinner.getSelectedItemPosition() : 0;
+        boolean ok = DirectDualSenseBtTriggerTest.applyBuiltIn(this, mode, 80, target);
+        if (ok) {
+            String[] modes = {"Feedback", "Weapon", "Vibration"};
+            String[] targets = {"both triggers", "L2 only", "R2 only"};
+            directBtResult.setText("Adaptive trigger test active: " +
+                    modes[Math.max(0, Math.min(2, mode))] + ", " +
+                    targets[Math.max(0, Math.min(2, target))] + ".");
+        } else {
+            directBtResult.setText("Direct Bluetooth trigger effect failed: no active output.");
+        }
     }
 
     private void startCompanionCustomTrigger(boolean preview) {
@@ -1316,6 +1389,61 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         button.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(primary ? 0x5506111D : 0x66FFFFFF), content, mask));
         button.setOnClickListener(action);
+        return button;
+    }
+
+    /** Settings-style row: title/summary on the left, toggle switch on the right. */
+    private Switch addSwitchRow(LinearLayout parent, String title, String summary,
+                                boolean checked, CompoundButton.OnCheckedChangeListener listener) {
+        LinearLayout row = horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(2));
+        LinearLayout labels = vertical();
+        TextView heading = text(title, 15, Color.WHITE);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        labels.addView(heading);
+        labels.addView(text(summary, 12, TEXT_SECONDARY));
+        row.addView(labels, weighted());
+        Switch toggle = new Switch(this);
+        toggle.setChecked(checked);
+        toggle.setOnCheckedChangeListener(listener);
+        row.addView(toggle);
+        parent.addView(row);
+        return toggle;
+    }
+
+    /** Keeps long settings forms readable on a 10-inch+ tablet. */
+    private LinearLayout contentColumn() {
+        LinearLayout body = vertical();
+        int available = getResources().getDisplayMetrics().widthPixels - dp(64);
+        int width = Math.min(available, dp(720));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                Math.max(dp(240), width), ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.CENTER_HORIZONTAL;
+        body.setLayoutParams(params);
+        return body;
+    }
+
+    /** Label on the left, compact dropdown on the right; avoids stretched rows. */
+    private View selectRow(String label, Spinner dropdown) {
+        LinearLayout row = horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(4), 0, dp(4));
+        TextView heading = text(label, 14, TEXT_SECONDARY);
+        row.addView(heading, weighted());
+        dropdown.setLayoutParams(new LinearLayout.LayoutParams(dp(210), dp(48)));
+        row.addView(dropdown);
+        return row;
+    }
+
+    private Button centeredActionButton(String value, boolean primary, Runnable action) {
+        Button button = actionButton(value, primary, view -> action.run());
+        button.setMinWidth(dp(220));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.CENTER_HORIZONTAL;
+        params.setMargins(0, dp(10), 0, dp(2));
+        button.setLayoutParams(params);
         return button;
     }
 

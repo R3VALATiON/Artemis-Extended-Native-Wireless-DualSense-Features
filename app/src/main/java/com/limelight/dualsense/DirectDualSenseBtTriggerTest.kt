@@ -68,9 +68,20 @@ object DirectDualSenseBtTriggerTest {
 
     /** Applies one of the three built-in companion-style test modes to both triggers. */
     @JvmStatic fun applyBuiltIn(context: Context, mode: Int, strengthPercent: Int): Boolean {
+        return applyBuiltIn(context, mode, strengthPercent, 0)
+    }
+
+    /** [target] is 0 = both, 1 = L2 only, 2 = R2 only. */
+    @JvmStatic fun applyBuiltIn(context: Context, mode: Int, strengthPercent: Int,
+                                target: Int): Boolean {
         val (type, data) = effectForMode(mode, strengthPercent)
+        val leftActive = target == 0 || target == 1
+        val rightActive = target == 0 || target == 2
         return DirectDualSenseBt.setAdaptiveTriggerEffects(context, 0x0c,
-            type.toByte(), type.toByte(), data, data)
+            if (leftActive) type.toByte() else 0.toByte(),
+            if (rightActive) type.toByte() else 0.toByte(),
+            if (leftActive) data else null,
+            if (rightActive) data else null)
     }
 
     /** Maps the existing Controller test tools modes: 0 off, 1 resistance, 2 vibration. */
