@@ -45,8 +45,10 @@ import com.limelight.binding.input.driver.DualSenseController;
 import com.limelight.utils.UiHelper;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Bluetooth-settings style UI for the process-wide experimental HCI bridge. */
@@ -69,6 +71,9 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private TextView directBtStatusDetails;
     private TextView directBtResult;
     private TextView directBtTriggerLive;
+    private final Set<Integer> directBtButtonsDown = new HashSet<>();
+    private float directBtLeftX, directBtLeftY, directBtRightX, directBtRightY;
+    private float directBtLeftTrigger, directBtRightTrigger;
     private Spinner companionTriggerModeSpinner;
     private Spinner companionTriggerTargetSpinner;
     private SeekBar companionTriggerStartBar;
@@ -322,7 +327,9 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         directBtResult = text("Direct Bluetooth test path idle.", 13, TEXT_SECONDARY);
         directBtResult.setPadding(0, dp(4), 0, dp(2));
         directBt.addView(directBtResult);
-        directBtTriggerLive = text("Live triggers: L2 0.00 · R2 0.00", 14, Color.WHITE);
+        directBtTriggerLive = text("Live controls: move sticks/triggers or press buttons\n" +
+                "Sticks L 0.00,0.00 | R 0.00,0.00\n" +
+                "Triggers L2 0.00 (0/255) | R2 0.00 (0/255)\nButtons none", 14, Color.WHITE);
         directBtTriggerLive.setTypeface(Typeface.MONOSPACE);
         directBtTriggerLive.setPadding(0, dp(4), 0, dp(2));
         directBt.addView(directBtTriggerLive);
@@ -891,9 +898,25 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                     event.getAxisValue(MotionEvent.AXIS_GAS));
             lt = Math.max(0f, Math.min(1f, lt));
             rt = Math.max(0f, Math.min(1f, rt));
-            directBtTriggerLive.setText(String.format(Locale.US,
-                    "Live triggers: L2 %.2f (%d/255) · R2 %.2f (%d/255)",
-                    lt, Math.round(lt * 255f), rt, Math.round(rt * 255f)));
+            directBtLeftX = event.getAxisValue(MotionEvent.AXIS_X);
+            directBtLeftY = event.getAxisValue(MotionEvent.AXIS_Y);
+            // Android maps the right stick to Z/RZ on most pads, but some
+            // controllers/stacks expose RX/RY. Pick whichever pair carries
+            // the larger movement while still reporting zero at rest.
+            float rx1 = event.getAxisValue(MotionEvent.AXIS_RX);
+            float ry1 = event.getAxisValue(MotionEvent.AXIS_RY);
+            float rx2 = event.getAxisValue(MotionEvent.AXIS_Z);
+            float ry2 = event.getAxisValue(MotionEvent.AXIS_RZ);
+            if ((rx2 * rx2 + ry2 * ry2) > (rx1 * rx1 + ry1 * ry1)) {
+                directBtRightX = rx2;
+                directBtRightY = ry2;
+            } else {
+                directBtRightX = rx1;
+                directBtRightY = ry1;
+            }
+            directBtLeftTrigger = lt;
+            directBtRightTrigger = rt;
+            refreshDirectBtLiveText();
         }
         if (!wiredInputTestActive) return super.onGenericMotionEvent(event);
         String value = String.format(Locale.US,
@@ -907,6 +930,9 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (directBtAvailable && directBtTriggerLive != null) {
+            if (directBtButtonsDown.add(keyCode)) refreshDirectBtLiveText();
+        }
         if (!wiredInputTestActive) return super.onKeyDown(keyCode, event);
         wiredInputStatus.setText("Button pressed: " + KeyEvent.keyCodeToString(keyCode) +
                 "\nMove sticks/triggers or press another button.");
@@ -914,9 +940,29 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     }
 
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (directBtAvailable && directBtTriggerLive != null) {
+            if (directBtButtonsDown.remove(keyCode)) refreshDirectBtLiveText();
+        }
         if (!wiredInputTestActive) return super.onKeyUp(keyCode, event);
         wiredInputStatus.setText("Button released: " + KeyEvent.keyCodeToString(keyCode));
         return true;
+    }
+
+    private void refreshDirectBtLiveText() {
+        if (directBtTriggerLive == null) return;
+        StringBuilder buttons = new StringBuilder();
+        for (Integer code : directBtButtonsDown) {
+            if (buttons.length() > 0) buttons.append(", ");
+            buttons.append(KeyEvent.keyCodeToString(code).replace("KEYCODE_", ""));
+        }
+        if (buttons.length() == 0) buttons.append("none");
+        directBtTriggerLive.setText(String.format(Locale.US,
+                "Live controls: move sticks/triggers or press buttons\n" +
+                        "Sticks L %.2f,%.2f | R %.2f,%.2f\n" +
+                        "Triggers L2 %.2f (%d/255) | R2 %.2f (%d/255)\nButtons %s",
+                directBtLeftX, directBtLeftY, directBtRightX, directBtRightY,
+                directBtLeftTrigger, Math.round(directBtLeftTrigger * 255f),
+                directBtRightTrigger, Math.round(directBtRightTrigger * 255f), buttons));
     }
 
     private void testWiredRumble() {
