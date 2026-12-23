@@ -356,6 +356,18 @@ object DirectDualSenseBt {
 
     @JvmStatic fun sendNativeAudio(context: Context, haptics: ByteArray,
                                    speakerOpus: ByteArray?, speakerOnly: Boolean = false): Boolean {
+        return sendNativeAudioPayload(context, haptics, speakerOpus, speakerOnly, hapticsOnly = false)
+    }
+
+    /** Software-only local haptics test: 64-byte 3 kHz stereo envelope, no speaker slot. */
+    @JvmStatic fun sendLocalHaptics(context: Context, haptics: ByteArray): Boolean {
+        if (haptics.size != DualSenseBtAudioBuilder.HAPTICS_BYTES_PER_REPORT) return false
+        return sendNativeAudioPayload(context, haptics, null, false, hapticsOnly = true)
+    }
+
+    private fun sendNativeAudioPayload(context: Context, haptics: ByteArray,
+                                      speakerOpus: ByteArray?, speakerOnly: Boolean,
+                                      hapticsOnly: Boolean): Boolean {
         // A detected direct headset is an explicit physical route and may be
         // used even if the bridge's global priority flag is stale/also active.
         if (!isConnected(context) && !headsetRoute) return false
@@ -397,7 +409,7 @@ object DirectDualSenseBt {
             else haptics.copyInto(payload.haptics)
             // A missing speaker packet must never repeat old media. Combined
             // transport uses a real encoded CELT-stereo silence frame instead.
-            val speaker = speakerOpus ?: encodedSilence
+            val speaker = if (hapticsOnly) null else speakerOpus ?: encodedSilence
             payload.hasSpeaker = speaker != null
             if (speaker != null) speaker.copyInto(payload.speaker)
             payload.source = source

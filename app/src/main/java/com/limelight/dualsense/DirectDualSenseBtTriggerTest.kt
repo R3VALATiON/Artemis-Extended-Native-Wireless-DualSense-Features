@@ -1,0 +1,83 @@
+package com.limelight.dualsense
+
+import android.content.Context
+
+/**
+ * Software-only trigger-effect tests for a DualSense paired directly with Android.
+ * Effect byte layouts follow the DS5_Bridge companion/bt.cpp reference
+ * (SundayMoments/DS5_Bridge, derived from awalol/DS5Dongle); no external adapter
+ * or companion interface is involved because DirectDualSenseBt writes the HID
+ * reports directly to Android's BluetoothHidHost.
+ */
+object DirectDualSenseBtTriggerTest {
+    private const val EFFECT_FEEDBACK = 0x21
+    private const val EFFECT_WEAPON = 0x25
+    private const val EFFECT_VIBRATION = 0x26
+
+    private fun strengthValue(percent: Int): Int = (percent.coerceIn(1, 100) * 8 / 100).coerceIn(1, 8)
+
+    private fun zonesData(position: Int, strength: Int): ByteArray {
+        val active = IntArray(10)
+        for (zone in position..9) active[zone] = 1
+        var activeZones = 0
+        var forceZones = 0
+        for (zone in 0..9) {
+            activeZones = activeZones or (active[zone] shl zone)
+            forceZones = forceZones or ((strength - 1) shl (3 * zone))
+        }
+        return byteArrayOf(
+            (activeZones and 0xff).toByte(), ((activeZones shr 8) and 0xff).toByte(),
+            (forceZones and 0xff).toByte(), ((forceZones shr 8) and 0xff).toByte(),
+            ((forceZones shr 16) and 0xff).toByte(), ((forceZones shr 24) and 0xff).toByte(),
+            0, 0, 0, 0,
+        )
+    }
+
+    private fun feedbackData(strengthPercent: Int): ByteArray =
+        zonesData(3, strengthValue(strengthPercent))
+
+    private fun weaponData(strengthPercent: Int): ByteArray {
+        val start = 2
+        val end = 7
+        val strength = strengthValue(strengthPercent)
+        val zones = (1 shl start) or (1 shl end)
+        return byteArrayOf((zones and 0xff).toByte(), ((zones shr 8) and 0xff).toByte(),
+            (strength - 1).toByte(), 0, 0, 0, 0, 0, 0, 0)
+    }
+
+    private fun vibrationData(strengthPercent: Int): ByteArray {
+        val data = zonesData(3, strengthValue(strengthPercent))
+        data[9] = 18 // frequency preset used by the DS5_Bridge vibration test
+        return data
+    }
+
+    private fun effectForMode(mode: Int, strengthPercent: Int): Pair<Int, ByteArray> = when (mode) {
+        1 -> EFFECT_WEAPON to weaponData(strengthPercent)
+        2 -> EFFECT_VIBRATION to vibrationData(strengthPercent)
+        3 -> EFFECT_WEAPON to weaponData(strengthPercent)
+        else -> EFFECT_FEEDBACK to feedbackData(strengthPercent)
+    }
+
+    @JvmStatic fun applyBuiltIn(context: Context, mode: Int, strengthPercent: Int): Boolean {
+        val (type, data) = effectForMode(mode, strengthPercent)
+        return DirectDualSenseBt.setAdaptiveTriggerEffects(context, 0x0c,
+            type.toByte(), type.toByte(), data, data)
+    }
+
+    /** Maps the existing Controller test tools modes: 0 off, 1 resistance, 2 vibration. */
+    @JvmStatic fun applySimpleModes(context: Context, leftMode: Int, rightMode: Int,
+                                    strengthPercent: Int): Boolean {
+        fun forMode(mode: Int): Pair<Int, ByteArray?> = when (mode) {
+            1 -> EFFECT_FEEDBACK to feedbackData(strengthPercent)
+            2 -> EFFECT_VIBRATION to vibrationData(strengthPercent)
+            else -> 0 to null
+        }
+        val left = forMode(leftMode)
+        val right = forMode(rightMode)
+        return DirectDualSenseBt.setAdaptiveTriggerEffects(context, 0x0c,
+            left.first.toByte(), right.first.toByte(), left.second, right.second)
+    }
+
+    @JvmStatic fun reset(context: Context): Boolean =
+        DirectDualSenseBt.setAdaptiveTriggerEffects(context, 0x0c, 0, 0, null, null)
+}

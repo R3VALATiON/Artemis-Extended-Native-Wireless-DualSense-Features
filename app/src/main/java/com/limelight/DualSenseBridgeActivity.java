@@ -37,12 +37,17 @@ import com.limelight.dualsense.DualSenseBridgeCompanion;
 import com.limelight.dualsense.DualSenseAudioBridge;
 import com.limelight.dualsense.DualSenseBluetoothMicrophoneTest;
 import com.limelight.dualsense.DualSenseWiredOutput;
+import com.limelight.dualsense.DirectDualSenseBt;
+import com.limelight.dualsense.DirectDualSenseBtLocalHaptics;
+import com.limelight.dualsense.DirectDualSenseBtTriggerTest;
+import com.limelight.dualsense.TabletVibrationSensorMonitor;
 import com.limelight.binding.input.driver.DualSenseController;
 import com.limelight.utils.UiHelper;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Bluetooth-settings style UI for the process-wide experimental HCI bridge. */
 public class DualSenseBridgeActivity extends AppCompatActivity {
@@ -60,6 +65,9 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private LinearLayout microphoneTestPanel;
     private LinearLayout wiredDiagnosticsPanel;
     private LinearLayout companionTriggerLab;
+    private TextView directBtStatusTitle;
+    private TextView directBtStatusDetails;
+    private TextView directBtResult;
     private Spinner companionTriggerModeSpinner;
     private Spinner companionTriggerTargetSpinner;
     private SeekBar companionTriggerStartBar;
@@ -80,6 +88,8 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private TextView wiredDiagnosticsView;
     private ScrollView wiredDiagnosticsScroll;
     private boolean wiredInputTestActive;
+    private final AtomicBoolean directBtProbeInFlight = new AtomicBoolean(false);
+    private volatile boolean directBtAvailable;
     private TextView statusTitle;
     private TextView statusDetails;
     private TextView batteryView;
@@ -270,6 +280,46 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         wiredDiagnosticsPanel.addView(wiredDiagnosticsScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(240)));
         root.addView(wiredDiagnosticsPanel, match(dp(8)));
+
+        LinearLayout directBt = card();
+        directBt.addView(panelHeader("DualSense direct Bluetooth controllers",
+                "Software-only native haptics and triggers for a controller paired directly to Android", directBt));
+        LinearLayout directBtStateRow = horizontal();
+        directBtStateRow.setGravity(Gravity.CENTER_VERTICAL);
+        directBtStateRow.setPadding(0, dp(8), 0, dp(2));
+        TextView directBtIcon = text("🎮", 30, Color.WHITE);
+        directBtIcon.setGravity(Gravity.CENTER);
+        directBtStateRow.addView(directBtIcon, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        LinearLayout directBtTexts = vertical();
+        directBtStatusTitle = text("No direct Bluetooth DualSense connected", 18, Color.WHITE);
+        directBtStatusTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        directBtStatusDetails = text("", 13, TEXT_SECONDARY);
+        directBtStatusDetails.setPadding(0, dp(3), 0, 0);
+        directBtTexts.addView(directBtStatusTitle);
+        directBtTexts.addView(directBtStatusDetails);
+        directBtStateRow.addView(directBtTexts, weighted());
+        directBt.addView(directBtStateRow);
+        TextView directBtHint = text("No Pico adapter is required: Android BluetoothHidHost carries " +
+                "DS5Dongle-style 0x31/0x32/0x36/0x39 reports directly to the controller. " +
+                "Haptics use the same experimental HID path as the Bluetooth haptics setting.", 12, TEXT_SECONDARY);
+        directBtHint.setPadding(0, dp(2), 0, dp(4));
+        directBt.addView(directBtHint);
+        directBt.addView(actionButton("Test full-band direct Bluetooth haptics", false,
+                view -> startDirectBtHapticsTest()), match(dp(2)));
+        LinearLayout directBtTriggers = horizontal();
+        directBtTriggers.addView(actionButton("Feedback triggers", false,
+                view -> testDirectBtTrigger(0, "feedback")), weightedWithMargin());
+        directBtTriggers.addView(actionButton("Weapon triggers", false,
+                view -> testDirectBtTrigger(1, "weapon")), weightedWithMargin());
+        directBtTriggers.addView(actionButton("Vibration triggers", false,
+                view -> testDirectBtTrigger(2, "vibration")), weightedWithMargin());
+        directBt.addView(directBtTriggers, match(dp(2)));
+        directBt.addView(actionButton("Reset direct Bluetooth adaptive triggers", false,
+                view -> resetDirectBtTriggers()), match(dp(2)));
+        directBtResult = text("Direct Bluetooth test path idle.", 13, TEXT_SECONDARY);
+        directBtResult.setPadding(0, dp(4), 0, dp(2));
+        directBt.addView(directBtResult);
+        root.addView(directBt, match(dp(12)));
 
         LinearLayout connection = card();
         LinearLayout stateRow = horizontal();
@@ -548,6 +598,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         refreshMicrophoneTest();
         refreshUsbBridgeCard();
         refreshWiredDiagnostics();
+        refreshDirectBtCard();
         boolean connected = DualSenseBridge.getControllerConnected();
         DualSenseInput input = DualSenseBridge.getLatestInput();
         statusTitle.setText(connected ? R.string.dualsense_bridge_connected :
@@ -703,9 +754,16 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         return !DualSenseBridge.getControllerConnected() && !findWiredUsbBridges().isEmpty();
     }
 
+    private boolean useDirectBtTestPath() {
+        return !DualSenseBridge.getControllerConnected() && findWiredUsbBridges().isEmpty()
+                && directBtAvailable;
+    }
+
     private void applyTestColor() {
         if (useWiredTestPath()) {
             DualSenseWiredOutput.sendLed((byte) red, (byte) green, (byte) blue);
+        } else if (useDirectBtTestPath()) {
+            DirectDualSenseBt.sendLed(this, (byte) red, (byte) green, (byte) blue);
         } else {
             DualSenseBridge.sendLed((byte) red, (byte) green, (byte) blue);
         }
@@ -714,6 +772,8 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private void applyTestAdaptiveTriggers(int leftMode, int rightMode, int strength) {
         if (useWiredTestPath()) {
             DualSenseWiredOutput.setTestAdaptiveTriggers(leftMode, rightMode, strength);
+        } else if (useDirectBtTestPath()) {
+            DirectDualSenseBtTriggerTest.applySimpleModes(this, leftMode, rightMode, strength);
         } else {
             DualSenseBridge.setAdaptiveTriggers(leftMode, rightMode, strength);
         }
@@ -723,10 +783,76 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         if (useWiredTestPath()) {
             DualSenseWiredOutput.sendRumble((short) (low << 8), (short) (high << 8));
             mainHandler.postDelayed(() -> DualSenseWiredOutput.sendRumble((short) 0, (short) 0), 500);
+        } else if (useDirectBtTestPath()) {
+            DirectDualSenseBt.sendRumble(this, (short) (low << 8), (short) (high << 8));
+            mainHandler.postDelayed(() -> DirectDualSenseBt.sendRumble(this, (short) 0, (short) 0), 500);
         } else {
             DualSenseBridge.sendRumble((short) (low << 8), (short) (high << 8));
             mainHandler.postDelayed(() -> DualSenseBridge.sendRumble((short) 0, (short) 0), 500);
         }
+    }
+
+    private void refreshDirectBtCard() {
+        if (directBtStatusTitle == null || directBtStatusDetails == null) return;
+        if (!directBtProbeInFlight.compareAndSet(false, true)) return;
+        Thread probe = new Thread(() -> {
+            boolean connected = false;
+            try {
+                connected = DirectDualSenseBt.isDirectHidConnected(getApplicationContext());
+            } catch (Throwable t) {
+                connected = false;
+            }
+            final boolean result = connected;
+            mainHandler.post(() -> {
+                directBtAvailable = result;
+                directBtProbeInFlight.set(false);
+                if (isFinishing() || isDestroyed() || directBtStatusTitle == null) return;
+                directBtStatusTitle.setText(result ? "DualSense Bluetooth connected" : "No direct Bluetooth DualSense connected");
+                directBtStatusTitle.setTextColor(result ? CONNECTED : Color.WHITE);
+                directBtStatusDetails.setText(result
+                        ? "Android Bluetooth HID · software full-band haptics path ready"
+                        : "Pair the controller directly with Android Bluetooth; no USB bridge is required");
+            });
+        }, "DirectBtSettingsProbe");
+        probe.setDaemon(true);
+        probe.start();
+    }
+
+    private void startDirectBtHapticsTest() {
+        if (!directBtAvailable) {
+            directBtResult.setText("No direct Bluetooth DualSense connected.");
+            return;
+        }
+        int frequencyHz = companionFrequencyBar.getProgress() + 40;
+        int amplitudePercent = companionAmplitudeBar.getProgress() + 5;
+        if (DirectDualSenseBtLocalHaptics.startFullBandTest(getApplicationContext(),
+                frequencyHz, amplitudePercent, 2200L)) {
+            TabletVibrationSensorMonitor.start(this, "direct-bluetooth-full-band");
+            directBtResult.setText("Direct Bluetooth full-band haptics: " + frequencyHz + " Hz, " +
+                    amplitudePercent + "% for 2.2 s...");
+            mainHandler.postDelayed(() -> {
+                directBtResult.setText(DirectDualSenseBtLocalHaptics.getLastResult() + "\n" +
+                        TabletVibrationSensorMonitor.stop());
+                refresh();
+            }, 3600);
+        } else {
+            directBtResult.setText("Direct Bluetooth haptics test is already running...");
+        }
+    }
+
+    private void testDirectBtTrigger(int mode, String label) {
+        boolean applied = DirectDualSenseBtTriggerTest.applyBuiltIn(this, mode, 80);
+        String result = applied
+                ? "Direct Bluetooth trigger test applied: " + label + " (both triggers, strength 80%)"
+                : "Direct Bluetooth trigger test failed: no active direct Bluetooth output";
+        directBtResult.setText(result);
+    }
+
+    private void resetDirectBtTriggers() {
+        boolean applied = DirectDualSenseBtTriggerTest.reset(this);
+        directBtResult.setText(applied
+                ? "Direct Bluetooth adaptive triggers reset."
+                : "Direct Bluetooth trigger reset failed: no active direct Bluetooth output");
     }
 
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
@@ -778,10 +904,12 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         int amplitudePercent = companionAmplitudeBar.getProgress() + 5;
         if (DualSenseBridgeCompanion.startFullBandHapticTest(getApplicationContext(),
                 frequencyHz, amplitudePercent, 2200L)) {
+            TabletVibrationSensorMonitor.start(this, "companion-full-band");
             wiredInputStatus.setText("Companion full-band haptics: " + frequencyHz + " Hz, " +
                     amplitudePercent + "% for 2.2 s...");
             mainHandler.postDelayed(() -> {
-                wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
+                wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult() + "\n" +
+                        TabletVibrationSensorMonitor.stop());
                 refresh();
             }, 2800);
         } else {
