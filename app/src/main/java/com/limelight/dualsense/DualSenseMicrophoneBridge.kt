@@ -77,9 +77,9 @@ object DualSenseMicrophoneBridge {
             return false
         }
 
-        // A new stream starts with forwarding enabled. The first physical mute
-        // button press must therefore perform a real mute, not restore stale state.
-        setMuted(false)
+        // Privacy fail-closed: a fresh stream never forwards microphone audio
+        // until the user explicitly unmutes (the DualSense mute button toggles).
+        setMuted(true)
 
         // The USB bridge is a raw Bluetooth HCI transport, not an Android
         // AudioDevice. Its DualSense microphone returns Opus frames inside BT
