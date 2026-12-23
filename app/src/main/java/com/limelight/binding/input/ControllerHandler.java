@@ -551,6 +551,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         stopped = true;
         dualSenseBridgeStreamConnected = false;
         DualSenseBridge.setStreamActive(false);
+        // Clear the direct-Bluetooth cache and send zero while the link is
+        // still available. The helper is safe when no controller is connected.
+        DirectDualSenseBt.sendRumble(activityContext, (short) 0, (short) 0);
         DualSenseBridge.removeInputListener(dualSenseBridgeInputListener);
         mainThreadHandler.removeCallbacks(dualSenseBridgeFailsafeRunnable);
         mainThreadHandler.removeCallbacks(dualSenseBridgeStreamWatchdogRunnable);

@@ -354,7 +354,13 @@ object DualSenseBridge {
     @JvmStatic fun setStreamActive(active: Boolean) {
         streamActive = active
         streamRecoveryArmed = false
-        if (!active) return
+        if (!active) {
+            // Do not leave a vibration running after a stream ends. Even if
+            // the controller is already gone, this clears the cached motors
+            // so a later reconnect's battery/LED update cannot replay them.
+            sendRumble(0, 0)
+            return
+        }
 
         // A controller that was already healthy before this stream began is not
         // a reconnect. Clear stale recovery work instead of resetting its adapter.
@@ -697,6 +703,9 @@ object DualSenseBridge {
         watchdogHandler.removeCallbacks(prepareAdapterForReconnect)
         stopLowBatteryBlink(false)
         runCatching { controller?.close() }
+        synchronized(outputLock) {
+            outputConfig = outputConfig.copy(leftRumble = 0, rightRumble = 0)
+        }
         controller = null
         adapter = null
         controllerConnected = false

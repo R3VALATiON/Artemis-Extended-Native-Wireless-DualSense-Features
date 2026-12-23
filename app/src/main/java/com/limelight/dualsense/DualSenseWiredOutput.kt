@@ -99,6 +99,14 @@ object DualSenseWiredOutput {
             rightRumble = (highFrequency.toInt() ushr 8) and 0xff)
     }
 
+    /** Forget commanded motors before closing the raw USB connection. */
+    @JvmStatic fun clearRumbleState() {
+        if (!initialized) return
+        synchronized(stateLock) {
+            state = state.copy(leftRumble = 0, rightRumble = 0)
+        }
+    }
+
     /** Called by the raw USB driver once the controller's feature report was read. */
     @JvmStatic fun setControllerUpdateVersion(productId: Int, updateVersion: Int) {
         improvedRumble = DualSenseRumbleProtocol.supportsImprovedRumble(productId, updateVersion)

@@ -264,6 +264,7 @@ public final class DualSenseController extends AbstractController {
     @Override public void rumbleTriggers(short leftTrigger, short rightTrigger) { }
 
     @Override public void stop() {
+        DualSenseWiredOutput.clearRumbleState();
         running.set(false);
         if (activeController == this) activeController = null;
         DualSenseAudioBridge.onWiredControllerDisconnected();

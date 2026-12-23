@@ -152,7 +152,15 @@ object DirectDualSenseBt {
         }.getOrDefault(false)
         lastConnectionProbeMs = now
         if (connectedCache && (!wasConnected || !primed)) primeController()
-        if (!connectedCache) primed = false
+        if (!connectedCache) {
+            primed = false
+            // A disconnect must not leave a motor level cached for the next
+            // reconnect (prime/battery/LED reports reuse this state).
+            synchronized(lock) {
+                leftRumble = 0
+                rightRumble = 0
+            }
+        }
         return connectedCache
     }
 
