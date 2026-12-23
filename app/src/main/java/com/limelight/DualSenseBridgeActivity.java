@@ -1,10 +1,13 @@
 package com.limelight;
 
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,10 +32,13 @@ import com.example.usbbtonandroid.hci.HciUsbController;
 import com.limelight.dualsense.DualSenseBridge;
 import com.limelight.dualsense.DualSenseAudioBridge;
 import com.limelight.dualsense.DualSenseBluetoothMicrophoneTest;
+import com.limelight.dualsense.DualSenseWiredOutput;
 import com.limelight.binding.input.driver.DualSenseController;
 import com.limelight.utils.UiHelper;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** Bluetooth-settings style UI for the process-wide experimental HCI bridge. */
 public class DualSenseBridgeActivity extends AppCompatActivity {
@@ -48,6 +54,9 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private LinearLayout diagnosticsPanel;
     private LinearLayout toolsPanel;
     private LinearLayout microphoneTestPanel;
+    private TextView usbBridgeStatus;
+    private Button usbBridgePermissionButton;
+    private Button usbBridgeRumbleButton;
     private TextView statusTitle;
     private TextView statusDetails;
     private TextView batteryView;
@@ -63,6 +72,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private int green = 80;
     private int blue = 255;
     private String lastDeviceSignature = "";
+    private String lastUsbBridgeSignature = "";
     private final Runnable refreshRunnable = this::refresh;
 
     private final DualSenseBridge.StateListener stateListener =
@@ -88,6 +98,11 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         mainHandler.removeCallbacks(refreshRunnable);
         DualSenseBluetoothMicrophoneTest.stop();
         super.onDestroy();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (statusTitle != null) refresh();
     }
 
     private View buildContent() {
@@ -121,6 +136,30 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
 
         TextView beta = pill("BETA");
         root.addView(beta, wrapStart());
+
+        LinearLayout usbBridge = card();
+        usbBridge.addView(panelHeader("DualSense wired USB controllers",
+                "Direct USB controllers and DS5_Bridge / DS5Dongle-style adapters", usbBridge));
+        TextView usbBridgeHint = text(
+                "Wired DualSense controllers and bridge adapters that present themselves as a standard wired DualSense-compatible USB device are handled here through Artemis's direct USB controller path. DS5_Bridge and DS5Dongle-style adapters pair with the controller themselves; they do not need a Bluetooth HCI dongle or HCI profile.",
+                13, TEXT_SECONDARY);
+        usbBridgeHint.setPadding(0, dp(6), 0, dp(4));
+        usbBridge.addView(usbBridgeHint);
+        usbBridgeStatus = text("", 13, Color.WHITE);
+        usbBridgeStatus.setPadding(0, dp(4), 0, dp(4));
+        usbBridge.addView(usbBridgeStatus);
+        LinearLayout usbBridgeActions = horizontal();
+        usbBridgeActions.addView(actionButton("Refresh", false, view -> refresh()), weightedWithMargin());
+        usbBridgePermissionButton = actionButton("Request USB access", false, view -> {
+            DualSenseWiredOutput.requestUsbPermissionIfNeeded();
+            mainHandler.postDelayed(this::refresh, 500);
+        });
+        usbBridgeActions.addView(usbBridgePermissionButton, weightedWithMargin());
+        usbBridgeRumbleButton = actionButton("Test wired rumble", false,
+                view -> testWiredRumble());
+        usbBridgeActions.addView(usbBridgeRumbleButton, weightedWithMargin());
+        usbBridge.addView(usbBridgeActions);
+        root.addView(usbBridge, match(dp(12)));
 
         LinearLayout connection = card();
         LinearLayout stateRow = horizontal();
@@ -353,6 +392,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private void refresh() {
         if (statusTitle == null) return;
         refreshMicrophoneTest();
+        refreshUsbBridgeCard();
         if (DualSenseController.hasActiveController()) {
             long age = DualSenseController.getActiveInputAgeMs();
             int percent = DualSenseController.getActiveBatteryPercent();
@@ -514,6 +554,69 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private void testRumble(int low, int high) {
         DualSenseBridge.sendRumble((short) (low << 8), (short) (high << 8));
         mainHandler.postDelayed(() -> DualSenseBridge.sendRumble((short) 0, (short) 0), 500);
+    }
+
+    private void testWiredRumble() {
+        if (!DualSenseWiredOutput.sendRumble((short) (180 << 8), (short) (90 << 8))) {
+            DualSenseWiredOutput.requestUsbPermissionIfNeeded();
+        }
+        mainHandler.postDelayed(() -> DualSenseWiredOutput.sendRumble((short) 0, (short) 0), 500);
+        mainHandler.postDelayed(this::refresh, 650);
+    }
+
+    private List<UsbDevice> findWiredUsbBridges() {
+        UsbManager manager = (UsbManager) getSystemService(Context.USB_SERVICE);
+        List<UsbDevice> result = new ArrayList<>();
+        if (manager == null) return result;
+        for (UsbDevice device : manager.getDeviceList().values()) {
+            if (DualSenseWiredOutput.isDirectDualSense(device.getVendorId(), device.getProductId())) {
+                result.add(device);
+            }
+        }
+        return result;
+    }
+
+    private void refreshUsbBridgeCard() {
+        if (usbBridgeStatus == null || usbBridgePermissionButton == null || usbBridgeRumbleButton == null) return;
+        UsbManager manager = (UsbManager) getSystemService(Context.USB_SERVICE);
+        List<UsbDevice> bridges = findWiredUsbBridges();
+        StringBuilder signature = new StringBuilder();
+        for (UsbDevice device : bridges) {
+            signature.append(device.getDeviceName()).append('|')
+                    .append(manager != null && manager.hasPermission(device)).append(';');
+        }
+        signature.append("active=").append(DualSenseController.hasActiveController());
+        if (signature.toString().equals(lastUsbBridgeSignature)) return;
+        lastUsbBridgeSignature = signature.toString();
+        if (bridges.isEmpty()) {
+            usbBridgeStatus.setText("No wired DualSense USB controller detected.\n" +
+                    "Connect the controller or a DS5_Bridge/DS5Dongle-style adapter directly as a USB host device. " +
+                    "A USB Bluetooth HCI dongle is handled by the Bluetooth HCI section below.");
+            usbBridgePermissionButton.setEnabled(false);
+            usbBridgeRumbleButton.setEnabled(false);
+            return;
+        }
+        StringBuilder details = new StringBuilder();
+        boolean missingPermission = false;
+        for (UsbDevice device : bridges) {
+            boolean permitted = manager != null && manager.hasPermission(device);
+            if (!permitted) missingPermission = true;
+            details.append("Detected: ")
+                    .append(device.getProductName() != null ? device.getProductName() : "DualSense-compatible USB adapter")
+                    .append(" · ").append(String.format(Locale.US, "%04x:%04x",
+                            device.getVendorId(), device.getProductId()))
+                    .append('\n').append(permitted ? "USB access granted" : "USB access not granted yet")
+                    .append(" · ").append(device.getInterfaceCount()).append(" interfaces");
+        }
+        if (DualSenseController.hasActiveController()) {
+            details.append("\nRaw HID active — wired DualSense path is in use.");
+        } else {
+            details.append("\nAndroid input is available. Start a stream to let Artemis claim the raw USB controller.");
+        }
+        usbBridgeStatus.setText(details.toString());
+        usbBridgePermissionButton.setEnabled(missingPermission);
+        usbBridgePermissionButton.setText(missingPermission ? "Request USB access" : "USB access granted");
+        usbBridgeRumbleButton.setEnabled(true);
     }
 
     private interface ValueListener { void onValue(int value); }
