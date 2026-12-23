@@ -191,6 +191,19 @@ object DualSenseMicrophoneBridge {
             DualSenseMicrophoneNative.stop()
             return false
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            selectedSource == SOURCE_DUALSENSE) {
+            val routed = audioRecord.routedDevice
+            val routedType = routed?.type
+            if (routed == null || (routedType != AudioDeviceInfo.TYPE_USB_DEVICE &&
+                    routedType != AudioDeviceInfo.TYPE_USB_HEADSET)) {
+                LimeLog.warning("Refusing microphone capture: active route is not the USB DualSense microphone")
+                try { audioRecord.stop() } catch (_: Throwable) { }
+                audioRecord.release()
+                DualSenseMicrophoneNative.stop()
+                return false
+            }
+        }
 
         recorder = audioRecord
         stopRequested.set(false)
