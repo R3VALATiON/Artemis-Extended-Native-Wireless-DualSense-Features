@@ -6,9 +6,9 @@
     <string name="controller_emulation_xbox">Xbox 360</string>
     <string name="controller_emulation_ds4">DualShock 4</string>
     <string name="controller_emulation_ds5">DualSense</string>
-    <string name="title_dualsense_audio_mode">DualSense audio and HD haptics (Extended)</string>
-    <string name="summary_dualsense_audio_mode">Controls native four-channel DualSense audio received from Apollo Extended. Full speaker and HD haptics require a direct USB controller connection.</string>
-    <string name="dualsense_audio_auto">Automatic (USB native, Bluetooth fallback)</string>
+    <string name="title_dualsense_audio_mode">DualSense audio and haptics (Extended, experimental Bluetooth)</string>
+    <string name="summary_dualsense_audio_mode">Controls native four-channel DualSense audio received from Apollo Extended. USB audio and haptics use public Android APIs. Optional Bluetooth HID haptics are experimental and rely on unsupported Android interfaces; they may not work on every device. If you enable them, you do so at your own risk and are responsible for your controller and any damage. Choose Disabled to turn all controller audio/haptics off.</string>
+    <string name="dualsense_audio_auto">Automatic (USB native, experimental Bluetooth fallback)</string>
     <string name="dualsense_audio_usb_speaker">USB: built-in speaker + HD haptics</string>
     <string name="dualsense_audio_usb_headset">USB: headset jack + HD haptics</string>
     <string name="dualsense_audio_haptics_only">HD haptics only</string>
@@ -914,7 +914,7 @@
     <string name="summary_checkbox_full_screen">Hide system bars with immersive mode</string>
     <string name="dualsense_bridge_title">DualSense USB Bluetooth Bridge</string>
     <string name="dualsense_bridge_button">DualSense Bridge • BETA</string>
-    <string name="dualsense_bridge_alpha">BETA — stable connection path under active development</string>
+    <string name="dualsense_bridge_alpha">BETA — custom Bluetooth HID path is experimental. Use at your own risk; you are responsible for your controller and any damage.</string>
     <string name="dualsense_bridge_scan">Find / rescan adapter</string>
     <string name="dualsense_bridge_reset">Reset connection</string>
     <string name="dualsense_bridge_stop">Stop bridge</string>
