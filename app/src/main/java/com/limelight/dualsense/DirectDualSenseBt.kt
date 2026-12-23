@@ -285,12 +285,18 @@ object DirectDualSenseBt {
                 if (connected) "headset connected" else "controller speaker")
             setHeadsetRoute(context, connected)
         }
-        if (!microphoneHardwareStateKnown) {
-            microphoneHardwareStateKnown = true
-            DualSenseMicrophoneBridge.setMuted(hardwareMuted)
-        } else if (hardwareMuted != DualSenseMicrophoneBridge.isMuted()) {
-            val effectiveMuted = DualSenseMicrophoneBridge.setMuted(hardwareMuted)
-            com.limelight.Game.notifyDualSenseMicrophoneMute(effectiveMuted)
+        // The hardware mute bit belongs only to the DualSense microphone
+        // source. Never let this background poll overwrite a manual/software
+        // mute chosen for the phone microphone, another route, or source off.
+        if (DualSenseMicrophoneBridge.selectedSource() ==
+            DualSenseMicrophoneBridge.SOURCE_DUALSENSE) {
+            if (!microphoneHardwareStateKnown) {
+                microphoneHardwareStateKnown = true
+                DualSenseMicrophoneBridge.setMuted(hardwareMuted)
+            } else if (hardwareMuted != DualSenseMicrophoneBridge.isMuted()) {
+                val effectiveMuted = DualSenseMicrophoneBridge.setMuted(hardwareMuted)
+                com.limelight.Game.notifyDualSenseMicrophoneMute(effectiveMuted)
+            }
         }
     }
 
