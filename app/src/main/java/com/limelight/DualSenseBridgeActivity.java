@@ -5,7 +5,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.content.res.ColorStateList;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbConstants;
@@ -14,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -99,12 +99,14 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private Spinner wiredTriggerModeSpinner;
     private Spinner wiredTriggerTargetSpinner;
     private Switch directBtTriggerTestSwitch;
+    private Switch directBtInputTestSwitch;
     private Spinner directBtTriggerModeSpinner;
     private Spinner directBtTriggerTargetSpinner;
     private TextView wiredInputStatus;
     private TextView wiredDiagnosticsView;
     private ScrollView wiredDiagnosticsScroll;
     private boolean wiredInputTestActive;
+    private boolean directBtInputTestActive;
     private final AtomicBoolean directBtProbeInFlight = new AtomicBoolean(false);
     private volatile boolean directBtAvailable;
     private boolean companionHapticsSensorScheduled;
@@ -374,17 +376,29 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         directBtResult = text("Direct Bluetooth test path idle.", 13, TEXT_SECONDARY);
         directBtResult.setPadding(0, dp(4), 0, dp(2));
         directBtBody.addView(directBtResult);
-        LinearLayout directLiveGroup = outlinedGroup();
-        TextView directLiveTitle = text("Live controller", 15, Color.WHITE);
-        directLiveTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        directLiveGroup.addView(directLiveTitle);
+        LinearLayout directInputGroup = outlinedGroup();
+        LinearLayout directLiveDependents = vertical();
+        directLiveDependents.setPadding(0, dp(4), 0, 0);
         directBtTriggerLive = text("Live controls: move sticks/triggers or press buttons\n" +
                 "Sticks L 0.00,0.00 | R 0.00,0.00\n" +
                 "Triggers L2 0.00 (0/255) | R2 0.00 (0/255)\nButtons none", 14, Color.WHITE);
         directBtTriggerLive.setTypeface(Typeface.MONOSPACE);
         directBtTriggerLive.setPadding(0, dp(4), 0, dp(2));
-        directLiveGroup.addView(directBtTriggerLive);
-        directBtBody.addView(directLiveGroup, match(dp(6)));
+        directLiveDependents.addView(directBtTriggerLive);
+        directBtInputTestSwitch = addSwitchRow(directInputGroup, "Controller input test",
+                "Show live sticks, triggers and buttons below", false, (button, checked) -> {
+                    directBtInputTestActive = checked;
+                    setDependentGroupEnabled(directLiveDependents, checked);
+                    if (!checked) {
+                        directBtButtonsDown.clear();
+                        directBtLeftX = directBtLeftY = directBtRightX = directBtRightY = 0f;
+                        directBtLeftTrigger = directBtRightTrigger = 0f;
+                        refreshDirectBtLiveText();
+                    }
+                });
+        directInputGroup.addView(directLiveDependents);
+        setDependentGroupEnabled(directLiveDependents, false);
+        directBtBody.addView(directInputGroup, match(dp(6)));
         root.addView(directBt, match(dp(12)));
 
         LinearLayout connection = card();
@@ -939,8 +953,38 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 : "Direct Bluetooth trigger reset failed: no active direct Bluetooth output");
     }
 
-    @Override public boolean onGenericMotionEvent(MotionEvent event) {
-        if (directBtAvailable && directBtTriggerLive != null) {
+    /** True while a test toggle wants exclusive ownership of controller input. */
+    private boolean shouldCaptureControllerEvents() {
+        return wiredInputTestActive || directBtInputTestActive ||
+                (wiredTriggerTestSwitch != null && wiredTriggerTestSwitch.isChecked()) ||
+                (directBtTriggerTestSwitch != null && directBtTriggerTestSwitch.isChecked());
+    }
+
+    private boolean isControllerEventSource(int source) {
+        return (source & (InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK |
+                InputDevice.SOURCE_TOUCHPAD)) != 0;
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (shouldCaptureControllerEvents() && isControllerEventSource(event.getSource())) {
+            observeControllerMotion(event);
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (shouldCaptureControllerEvents() && isControllerEventSource(event.getSource())) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
+                observeControllerKey(event);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void observeControllerMotion(MotionEvent event) {
+        if (directBtInputTestActive && directBtAvailable && directBtTriggerLive != null) {
             // DualSense exposes analog L2/R2 as LTRIGGER/RTRIGGER on most
             // Android builds; BRAKE/GAS is the fallback mapping used by the
             // controller handler. Show whichever pair carries the movement.
@@ -970,7 +1014,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             directBtRightTrigger = rt;
             refreshDirectBtLiveText();
         }
-        if (!wiredInputTestActive) return super.onGenericMotionEvent(event);
+        if (!wiredInputTestActive) return;
         String value = String.format(Locale.US,
                 "Sticks  L %.2f,%.2f  R %.2f,%.2f\nTriggers  L %.2f  R %.2f\nHat %.0f,%.0f",
                 event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y),
@@ -978,26 +1022,66 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
                 event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y));
         wiredInputStatus.setText(value);
-        return true;
+    }
+
+    private void observeControllerKey(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        if (directBtInputTestActive && directBtAvailable && directBtTriggerLive != null) {
+            boolean changed = down ? directBtButtonsDown.add(keyCode)
+                    : directBtButtonsDown.remove(keyCode);
+            if (changed) refreshDirectBtLiveText();
+        }
+        if (wiredInputTestActive) {
+            wiredInputStatus.setText((down ? "Button pressed: " : "Button released: ") +
+                    KeyEvent.keyCodeToString(keyCode) +
+                    (down ? "\nMove sticks/triggers or press another button." : ""));
+        }
+    }
+
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if (shouldCaptureControllerEvents()) {
+            observeControllerMotion(event);
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (directBtAvailable && directBtTriggerLive != null) {
-            if (directBtButtonsDown.add(keyCode)) refreshDirectBtLiveText();
+        if (shouldCaptureControllerEvents() && isControllerEventSource(event.getSource())) {
+            observeControllerKey(event);
+            return true;
         }
-        if (!wiredInputTestActive) return super.onKeyDown(keyCode, event);
-        wiredInputStatus.setText("Button pressed: " + KeyEvent.keyCodeToString(keyCode) +
-                "\nMove sticks/triggers or press another button.");
-        return true;
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
-        if (directBtAvailable && directBtTriggerLive != null) {
-            if (directBtButtonsDown.remove(keyCode)) refreshDirectBtLiveText();
+        if (shouldCaptureControllerEvents() && isControllerEventSource(event.getSource())) {
+            observeControllerKey(event);
+            return true;
         }
-        if (!wiredInputTestActive) return super.onKeyUp(keyCode, event);
-        wiredInputStatus.setText("Button released: " + KeyEvent.keyCodeToString(keyCode));
-        return true;
+        return super.onKeyUp(keyCode, event);
+    }
+
+    /**
+     * Leaving settings ends every active controller test immediately. This
+     * also removes physical trigger effects so they do not persist after the
+     * user navigates away.
+     */
+    @Override protected void onPause() {
+        if (wiredInputTestSwitch != null && wiredInputTestSwitch.isChecked()) {
+            wiredInputTestSwitch.setChecked(false);
+        }
+        if (directBtInputTestSwitch != null && directBtInputTestSwitch.isChecked()) {
+            directBtInputTestSwitch.setChecked(false);
+        }
+        if (wiredTriggerTestSwitch != null && wiredTriggerTestSwitch.isChecked()) {
+            wiredTriggerTestSwitch.setChecked(false);
+        }
+        if (directBtTriggerTestSwitch != null && directBtTriggerTestSwitch.isChecked()) {
+            directBtTriggerTestSwitch.setChecked(false);
+        }
+        super.onPause();
     }
 
     private void refreshDirectBtLiveText() {
@@ -1440,43 +1524,11 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         labels.addView(heading);
         labels.addView(text(summary, 12, TEXT_SECONDARY));
         row.addView(labels, weighted());
-        Switch toggle = styledSwitch(checked, listener);
-        row.addView(toggle);
-        parent.addView(row);
-        return toggle;
-    }
-
-    /** Outlined switch track/thumb so state remains legible on the dark settings surface. */
-    private Switch styledSwitch(boolean checked, CompoundButton.OnCheckedChangeListener listener) {
         Switch toggle = new Switch(this);
-        toggle.setShowText(false);
-        toggle.setButtonDrawable(null);
-        StateListDrawable track = new StateListDrawable();
-        GradientDrawable trackOn = rounded(PRIMARY, 0xFFB8D9FF, 15);
-        trackOn.setSize(dp(58), dp(32));
-        GradientDrawable trackOff = rounded(0xFF0D1319, 0xFF8A9BAC, 15);
-        trackOff.setSize(dp(58), dp(32));
-        track.addState(new int[]{android.R.attr.state_checked}, trackOn);
-        track.addState(new int[]{}, trackOff);
-        StateListDrawable thumb = new StateListDrawable();
-        GradientDrawable thumbOn = new GradientDrawable();
-        thumbOn.setShape(GradientDrawable.OVAL);
-        thumbOn.setColor(Color.WHITE);
-        thumbOn.setStroke(dp(1), 0xFFE3EEFF);
-        thumbOn.setSize(dp(26), dp(26));
-        GradientDrawable thumbOff = new GradientDrawable();
-        thumbOff.setShape(GradientDrawable.OVAL);
-        thumbOff.setColor(0xFFD3DCE6);
-        thumbOff.setStroke(dp(1), 0xFFF4F8FC);
-        thumbOff.setSize(dp(26), dp(26));
-        thumb.addState(new int[]{android.R.attr.state_checked}, thumbOn);
-        thumb.addState(new int[]{}, thumbOff);
-        toggle.setTrackDrawable(track);
-        toggle.setThumbDrawable(thumb);
-        toggle.setSwitchMinWidth(dp(60));
-        toggle.setMinHeight(dp(48));
         toggle.setChecked(checked);
         toggle.setOnCheckedChangeListener(listener);
+        row.addView(toggle);
+        parent.addView(row);
         return toggle;
     }
 
