@@ -41,9 +41,15 @@ object DualSenseMicrophoneBridge {
     @Volatile private var lastBluetoothStreamSendAtMs = 0L
 
     @JvmStatic fun configure(source: String?) {
-        selectedSource = when (source) {
+        val normalized = when (source) {
             SOURCE_DEVICE, SOURCE_DUALSENSE -> source
             else -> SOURCE_OFF
+        }
+        if (normalized != selectedSource) {
+            // Tear down the old route while its source is still selected so
+            // Bluetooth capture cannot remain armed after switching to device/off.
+            stop()
+            selectedSource = normalized
         }
     }
 
@@ -299,10 +305,10 @@ object DualSenseMicrophoneBridge {
     }
 
     @JvmStatic @Synchronized fun stop() {
-        if (selectedSource == SOURCE_DUALSENSE) {
-            DualSenseBridge.setBluetoothMicrophoneCapture(false)
-            DirectDualSenseBt.setBluetoothMicrophoneCapture(false)
-        }
+        // Always disarm both Bluetooth routes regardless of the currently
+        // selected source; a failed source switch must never leave one armed.
+        DualSenseBridge.setBluetoothMicrophoneCapture(false)
+        DirectDualSenseBt.setBluetoothMicrophoneCapture(false)
         stopRequested.set(true)
         bluetoothDecodeThread?.interrupt()
         bluetoothDecodeThread?.join(300)
