@@ -37,6 +37,9 @@ object DualSenseBridgeCompanion {
     private const val VENDOR_GET_REPORT = 0x31
     private const val VENDOR_SET_REPORT = 0x32
     private const val CMD_SET_HAPTICS_GAIN = 0x01
+    private const val CMD_SET_TRIGGER_EFFECT_INTENSITY = 0x0C
+    private const val CMD_TEST_ADAPTIVE_TRIGGERS = 0x0D
+    private const val CMD_RESET_ADAPTIVE_TRIGGERS = 0x0E
 
     private val commandSequence = AtomicInteger(1)
     private val running = AtomicBoolean(false)
@@ -67,6 +70,45 @@ object DualSenseBridgeCompanion {
                 lastResult = runHapticTest(appContext, 2200L)
             } catch (e: Throwable) {
                 lastResult = "Companion test failed: ${e.javaClass.simpleName}: ${e.message}"
+                LimeLog.warning(lastResult)
+            } finally {
+                running.set(false)
+            }
+        }
+        return true
+    }
+
+    @JvmStatic fun startAdaptiveTriggerTest(context: Context, mode: Int): Boolean {
+        if (!running.compareAndSet(false, true)) return false
+        val modeName = when (mode) {
+            1 -> "weapon"
+            2 -> "vibration"
+            else -> "feedback"
+        }
+        lastResult = "Starting companion adaptive trigger test: $modeName..."
+        val appContext = context.applicationContext
+        executor.execute {
+            try {
+                lastResult = runTriggerTest(appContext, mode, modeName)
+            } catch (e: Throwable) {
+                lastResult = "Adaptive trigger test failed: ${e.javaClass.simpleName}: ${e.message}"
+                LimeLog.warning(lastResult)
+            } finally {
+                running.set(false)
+            }
+        }
+        return true
+    }
+
+    @JvmStatic fun resetAdaptiveTriggers(context: Context): Boolean {
+        if (!running.compareAndSet(false, true)) return false
+        lastResult = "Resetting companion adaptive triggers..."
+        val appContext = context.applicationContext
+        executor.execute {
+            try {
+                lastResult = runResetAdaptiveTriggers(appContext)
+            } catch (e: Throwable) {
+                lastResult = "Adaptive trigger reset failed: ${e.javaClass.simpleName}: ${e.message}"
                 LimeLog.warning(lastResult)
             } finally {
                 running.set(false)
@@ -127,7 +169,8 @@ object DualSenseBridgeCompanion {
         return "protocol=$major.$minor firmware=$fwMajor.$fwMinor.$fwPatch " +
             "controllerConnected=${status[7].toInt() == 1} hapticsReady=${status[12].toInt() == 1} " +
             "hapticsGain=$gain% audioRecent=${status[11].toInt() == 1} " +
-            "testBusy=${(flags and 0x01) != 0}"
+            "testBusy=${(flags and 0x01) != 0} adaptiveTriggersBusy=${(flags and 0x08) != 0} " +
+            "adaptiveTriggerOutputRecent=${status[47].toInt() == 1}"
     }
 
     private fun waitForAck(connection: UsbDeviceConnection, intf: UsbInterface,
@@ -147,8 +190,9 @@ object DualSenseBridgeCompanion {
         throw IOException("No companion ACK for command 0x%02x".format(commandId))
     }
 
-    private fun sendGainCommand(connection: UsbDeviceConnection, intf: UsbInterface,
-                               status: ByteArray, gainPercent: Int) {
+    private fun sendCommand(connection: UsbDeviceConnection, intf: UsbInterface,
+                            status: ByteArray, commandId: Int, value: Int,
+                            extraPayload: ByteArray = ByteArray(0)): ByteArray {
         val sequence = commandSequence.getAndIncrement() and 0xff
         val report = ByteArray(REPORT_LENGTH)
         report[0] = REPORT_COMMAND.toByte()
@@ -160,12 +204,16 @@ object DualSenseBridgeCompanion {
         // builders advertise minor 25, which older bridges reject as bad version.
         report[5] = status[5]
         report[6] = status[6]
-        report[7] = CMD_SET_HAPTICS_GAIN.toByte()
+        report[7] = commandId.toByte()
         report[8] = sequence.toByte()
-        report[9] = (gainPercent and 0xff).toByte()
-        report[10] = ((gainPercent shr 8) and 0xff).toByte()
+        report[9] = (value and 0xff).toByte()
+        report[10] = ((value shr 8) and 0xff).toByte()
+        for (i in extraPayload.indices) {
+            if (11 + i >= REPORT_LENGTH) break
+            report[11 + i] = extraPayload[i]
+        }
         setReport(connection, intf, report)
-        waitForAck(connection, intf, CMD_SET_HAPTICS_GAIN, sequence)
+        return waitForAck(connection, intf, commandId, sequence)
     }
 
     private fun writeHapticFrame(connection: UsbDeviceConnection, bridge: Bridge, sequence: Int,
@@ -212,7 +260,7 @@ object DualSenseBridgeCompanion {
             if (!before.contains("hapticsReady=true")) {
                 throw IOException("Bridge reports haptics not ready ($before)")
             }
-            sendGainCommand(connection, bridge.intf, beforeReport, 100)
+            sendCommand(connection, bridge.intf, beforeReport, CMD_SET_HAPTICS_GAIN, 100)
             val start = System.nanoTime()
             var nextDeadline = start
             val frameCount = ((durationMs * 1_000_000L) / FRAME_NANOS).toInt().coerceAtLeast(1)
@@ -240,6 +288,59 @@ object DualSenseBridgeCompanion {
             val elapsedMs = (System.nanoTime() - start) / 1_000_000L
             return "Companion full-band haptics OK: wrote $frameCount frames + 4 zero frames " +
                 "in ${elapsedMs}ms (180 Hz stereo envelope, gain 100%). After: $after"
+        } finally {
+            if (claimed) {
+                try { connection.releaseInterface(bridge.intf) } catch (_: Throwable) { }
+            }
+            connection.close()
+        }
+    }
+
+    private fun runTriggerTest(context: Context, mode: Int, modeName: String): String {
+        val found = findBridge(context) ?: throw IOException("No DS5_Bridge companion vendor interface found")
+        val bridge = found.second
+        if (!found.first.hasPermission(bridge.device)) throw IOException("USB permission not granted")
+        val connection = found.first.openDevice(bridge.device) ?: throw IOException("Could not open USB device")
+        var claimed = false
+        try {
+            claimed = connection.claimInterface(bridge.intf, true)
+            if (!claimed) throw IOException("Could not claim companion interface ${bridge.intf.id}")
+            val status = getReport(connection, bridge.intf, REPORT_STATUS)
+            lastStatus = parseStatus(status)
+            if (!lastStatus.contains("controllerConnected=true")) {
+                throw IOException("Bridge reports controller not connected ($lastStatus)")
+            }
+            sendCommand(connection, bridge.intf, status, CMD_SET_TRIGGER_EFFECT_INTENSITY, 100)
+            val value = (mode and 0xff) or (0 shl 8) // target 0 = both L2 and R2
+            sendCommand(connection, bridge.intf, status, CMD_TEST_ADAPTIVE_TRIGGERS, value)
+            Thread.sleep(120L)
+            val after = parseStatus(getReport(connection, bridge.intf, REPORT_STATUS))
+            lastStatus = after
+            return "Companion adaptive trigger test started: $modeName (both triggers), " +
+                "intensity 100%; firmware auto-clears after 2.5 s. After: $after"
+        } finally {
+            if (claimed) {
+                try { connection.releaseInterface(bridge.intf) } catch (_: Throwable) { }
+            }
+            connection.close()
+        }
+    }
+
+    private fun runResetAdaptiveTriggers(context: Context): String {
+        val found = findBridge(context) ?: throw IOException("No DS5_Bridge companion vendor interface found")
+        val bridge = found.second
+        if (!found.first.hasPermission(bridge.device)) throw IOException("USB permission not granted")
+        val connection = found.first.openDevice(bridge.device) ?: throw IOException("Could not open USB device")
+        var claimed = false
+        try {
+            claimed = connection.claimInterface(bridge.intf, true)
+            if (!claimed) throw IOException("Could not claim companion interface ${bridge.intf.id}")
+            val status = getReport(connection, bridge.intf, REPORT_STATUS)
+            sendCommand(connection, bridge.intf, status, CMD_RESET_ADAPTIVE_TRIGGERS, 0)
+            Thread.sleep(100L)
+            val after = parseStatus(getReport(connection, bridge.intf, REPORT_STATUS))
+            lastStatus = after
+            return "Companion adaptive triggers reset (ACK OK). After: $after"
         } finally {
             if (claimed) {
                 try { connection.releaseInterface(bridge.intf) } catch (_: Throwable) { }

@@ -195,6 +195,16 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         usbBridge.addView(wiredMotorTests, match(dp(2)));
         usbBridge.addView(actionButton("Test full-band companion haptics", false,
                 view -> startCompanionHapticsTest()), match(dp(2)));
+        LinearLayout companionTriggerTests = horizontal();
+        companionTriggerTests.addView(actionButton("Feedback triggers", false,
+                view -> startCompanionTriggerTest(0, "feedback")), weightedWithMargin());
+        companionTriggerTests.addView(actionButton("Weapon triggers", false,
+                view -> startCompanionTriggerTest(1, "weapon")), weightedWithMargin());
+        companionTriggerTests.addView(actionButton("Vibration triggers", false,
+                view -> startCompanionTriggerTest(2, "vibration")), weightedWithMargin());
+        usbBridge.addView(companionTriggerTests, match(dp(2)));
+        usbBridge.addView(actionButton("Reset companion adaptive triggers", false,
+                view -> resetCompanionAdaptiveTriggers()), match(dp(2)));
         wiredInputTestButton = actionButton("Start controller input test", false, view -> {
             wiredInputTestActive = !wiredInputTestActive;
             wiredInputTestButton.setText(wiredInputTestActive ?
@@ -693,6 +703,30 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             }, 2800);
         } else {
             wiredInputStatus.setText("Companion full-band haptics test is already running...");
+        }
+    }
+
+    private void startCompanionTriggerTest(int mode, String label) {
+        if (DualSenseBridgeCompanion.startAdaptiveTriggerTest(getApplicationContext(), mode)) {
+            wiredInputStatus.setText("Companion adaptive trigger test: " + label + " (both triggers)...");
+            mainHandler.postDelayed(() -> {
+                wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
+                refresh();
+            }, 700);
+        } else {
+            wiredInputStatus.setText("Companion test already running...");
+        }
+    }
+
+    private void resetCompanionAdaptiveTriggers() {
+        if (DualSenseBridgeCompanion.resetAdaptiveTriggers(getApplicationContext())) {
+            wiredInputStatus.setText("Resetting companion adaptive triggers...");
+            mainHandler.postDelayed(() -> {
+                wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
+                refresh();
+            }, 700);
+        } else {
+            wiredInputStatus.setText("Companion test already running...");
         }
     }
 
