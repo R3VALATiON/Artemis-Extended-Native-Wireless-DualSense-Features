@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.content.res.ColorStateList;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbConstants;
@@ -60,6 +61,8 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private static final int PRIMARY = 0xFF4D9DFF;
     private static final int TEXT_SECONDARY = 0xFFADB8C5;
     private static final int CONNECTED = 0xFF62D995;
+    private static final int GROUP_BG = 0xFF141B23;
+    private static final int GROUP_BORDER = 0xFF465666;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private LinearLayout deviceContainer;
@@ -232,32 +235,40 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         wiredMotorTests.addView(actionButton("Right motor only", false,
                 view -> testWiredMotor(false)), weightedWithMargin());
         usbBody.addView(wiredMotorTests, match(dp(2)));
+        LinearLayout wiredHapticsGroup = outlinedGroup();
         TextView companionHapticsTitle = text("Full-band haptics", 15, Color.WHITE);
         companionHapticsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        companionHapticsTitle.setPadding(0, dp(8), 0, dp(2));
-        usbBody.addView(companionHapticsTitle);
+        companionHapticsTitle.setPadding(0, 0, 0, dp(4));
+        wiredHapticsGroup.addView(companionHapticsTitle);
         companionFrequencyLabel = text("Frequency: 180 Hz", 13, Color.WHITE);
-        usbBody.addView(companionFrequencyLabel);
+        wiredHapticsGroup.addView(companionFrequencyLabel);
         companionFrequencyBar = slider(360, 140, progress ->
                 companionFrequencyLabel.setText("Frequency: " + (progress + 40) + " Hz"));
-        usbBody.addView(companionFrequencyBar, new LinearLayout.LayoutParams(
+        wiredHapticsGroup.addView(companionFrequencyBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         companionAmplitudeLabel = text("Amplitude: 85%", 13, Color.WHITE);
         companionAmplitudeLabel.setPadding(0, dp(4), 0, 0);
-        usbBody.addView(companionAmplitudeLabel);
+        wiredHapticsGroup.addView(companionAmplitudeLabel);
         companionAmplitudeBar = slider(95, 80, progress ->
                 companionAmplitudeLabel.setText("Amplitude: " + (progress + 5) + "%"));
-        usbBody.addView(companionAmplitudeBar, new LinearLayout.LayoutParams(
+        wiredHapticsGroup.addView(companionAmplitudeBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        usbBody.addView(centeredActionButton("Test full-band haptics", true,
+        wiredHapticsGroup.addView(centeredActionButton("Test full-band haptics", true,
                 () -> startCompanionHapticsTest()));
-        wiredTriggerTestSwitch = addSwitchRow(usbBody, "Adaptive trigger test",
+        usbBody.addView(wiredHapticsGroup, match(dp(6)));
+        LinearLayout wiredTriggerGroup = outlinedGroup();
+        LinearLayout wiredTriggerDependents = vertical();
+        wiredTriggerDependents.setPadding(0, dp(4), 0, 0);
+        wiredTriggerTestSwitch = addSwitchRow(wiredTriggerGroup, "Adaptive trigger test",
                 "Test how L2 and R2 feel with a manual effect", false, (button, checked) ->
-                        setWiredCompanionTriggerTest(checked));
+                        {
+                            setDependentGroupEnabled(wiredTriggerDependents, checked);
+                            setWiredCompanionTriggerTest(checked);
+                        });
         wiredTriggerModeSpinner = spinner(new String[]{"Feedback", "Weapon", "Vibration"});
         wiredTriggerTargetSpinner = spinner(new String[]{"Both triggers", "L2 only", "R2 only"});
-        usbBody.addView(selectRow("Effect", wiredTriggerModeSpinner));
-        usbBody.addView(selectRow("Apply to", wiredTriggerTargetSpinner));
+        wiredTriggerDependents.addView(selectRow("Effect", wiredTriggerModeSpinner));
+        wiredTriggerDependents.addView(selectRow("Apply to", wiredTriggerTargetSpinner));
         AdapterView.OnItemSelectedListener wiredTriggerListener = new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (wiredTriggerTestSwitch != null && wiredTriggerTestSwitch.isChecked()) {
@@ -268,7 +279,11 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         };
         wiredTriggerModeSpinner.setOnItemSelectedListener(wiredTriggerListener);
         wiredTriggerTargetSpinner.setOnItemSelectedListener(wiredTriggerListener);
-        wiredInputTestSwitch = addSwitchRow(usbBody, "Controller input test",
+        wiredTriggerGroup.addView(wiredTriggerDependents);
+        setDependentGroupEnabled(wiredTriggerDependents, false);
+        usbBody.addView(wiredTriggerGroup, match(dp(6)));
+        LinearLayout wiredInputGroup = outlinedGroup();
+        wiredInputTestSwitch = addSwitchRow(wiredInputGroup, "Controller input test",
                 "Show live sticks, triggers and buttons below", false, (button, checked) -> {
                     wiredInputTestActive = checked;
                     wiredInputStatus.setText(checked ?
@@ -277,7 +292,8 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 });
         wiredInputStatus = text("Controller input test is off.", 13, TEXT_SECONDARY);
         wiredInputStatus.setPadding(0, dp(4), 0, 0);
-        usbBody.addView(wiredInputStatus);
+        wiredInputGroup.addView(wiredInputStatus);
+        usbBody.addView(wiredInputGroup, match(dp(6)));
         root.addView(usbBridge, match(dp(12)));
 
         wiredDiagnosticsPanel = card();
@@ -321,15 +337,27 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         directBt.addView(directBtHint);
         LinearLayout directBtBody = contentColumn();
         directBt.addView(directBtBody);
-        directBtBody.addView(centeredActionButton("Test full-band haptics", true,
+        LinearLayout directHapticsGroup = outlinedGroup();
+        TextView directHapticsTitle = text("Full-band haptics", 15, Color.WHITE);
+        directHapticsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        directHapticsTitle.setPadding(0, 0, 0, dp(2));
+        directHapticsGroup.addView(directHapticsTitle);
+        directHapticsGroup.addView(centeredActionButton("Test full-band haptics", true,
                 () -> startDirectBtHapticsTest()));
-        directBtTriggerTestSwitch = addSwitchRow(directBtBody, "Adaptive trigger test",
+        directBtBody.addView(directHapticsGroup, match(dp(6)));
+        LinearLayout directTriggerGroup = outlinedGroup();
+        LinearLayout directTriggerDependents = vertical();
+        directTriggerDependents.setPadding(0, dp(4), 0, 0);
+        directBtTriggerTestSwitch = addSwitchRow(directTriggerGroup, "Adaptive trigger test",
                 "Test how L2 and R2 feel with a manual effect", false, (button, checked) ->
-                        setDirectBtTriggerTest(checked));
+                        {
+                            setDependentGroupEnabled(directTriggerDependents, checked);
+                            setDirectBtTriggerTest(checked);
+                        });
         directBtTriggerModeSpinner = spinner(new String[]{"Feedback", "Weapon", "Vibration"});
         directBtTriggerTargetSpinner = spinner(new String[]{"Both triggers", "L2 only", "R2 only"});
-        directBtBody.addView(selectRow("Effect", directBtTriggerModeSpinner));
-        directBtBody.addView(selectRow("Apply to", directBtTriggerTargetSpinner));
+        directTriggerDependents.addView(selectRow("Effect", directBtTriggerModeSpinner));
+        directTriggerDependents.addView(selectRow("Apply to", directBtTriggerTargetSpinner));
         AdapterView.OnItemSelectedListener directBtTriggerListener = new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (directBtTriggerTestSwitch != null && directBtTriggerTestSwitch.isChecked()) {
@@ -340,15 +368,23 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         };
         directBtTriggerModeSpinner.setOnItemSelectedListener(directBtTriggerListener);
         directBtTriggerTargetSpinner.setOnItemSelectedListener(directBtTriggerListener);
+        directTriggerGroup.addView(directTriggerDependents);
+        setDependentGroupEnabled(directTriggerDependents, false);
+        directBtBody.addView(directTriggerGroup, match(dp(6)));
         directBtResult = text("Direct Bluetooth test path idle.", 13, TEXT_SECONDARY);
         directBtResult.setPadding(0, dp(4), 0, dp(2));
         directBtBody.addView(directBtResult);
+        LinearLayout directLiveGroup = outlinedGroup();
+        TextView directLiveTitle = text("Live controller", 15, Color.WHITE);
+        directLiveTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        directLiveGroup.addView(directLiveTitle);
         directBtTriggerLive = text("Live controls: move sticks/triggers or press buttons\n" +
                 "Sticks L 0.00,0.00 | R 0.00,0.00\n" +
                 "Triggers L2 0.00 (0/255) | R2 0.00 (0/255)\nButtons none", 14, Color.WHITE);
         directBtTriggerLive.setTypeface(Typeface.MONOSPACE);
         directBtTriggerLive.setPadding(0, dp(4), 0, dp(2));
-        directBtBody.addView(directBtTriggerLive);
+        directLiveGroup.addView(directBtTriggerLive);
+        directBtBody.addView(directLiveGroup, match(dp(6)));
         root.addView(directBt, match(dp(12)));
 
         LinearLayout connection = card();
@@ -1404,12 +1440,64 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         labels.addView(heading);
         labels.addView(text(summary, 12, TEXT_SECONDARY));
         row.addView(labels, weighted());
-        Switch toggle = new Switch(this);
-        toggle.setChecked(checked);
-        toggle.setOnCheckedChangeListener(listener);
+        Switch toggle = styledSwitch(checked, listener);
         row.addView(toggle);
         parent.addView(row);
         return toggle;
+    }
+
+    /** Outlined switch track/thumb so state remains legible on the dark settings surface. */
+    private Switch styledSwitch(boolean checked, CompoundButton.OnCheckedChangeListener listener) {
+        Switch toggle = new Switch(this);
+        toggle.setShowText(false);
+        toggle.setButtonDrawable(null);
+        StateListDrawable track = new StateListDrawable();
+        GradientDrawable trackOn = rounded(PRIMARY, 0xFFB8D9FF, 15);
+        trackOn.setSize(dp(58), dp(32));
+        GradientDrawable trackOff = rounded(0xFF0D1319, 0xFF8A9BAC, 15);
+        trackOff.setSize(dp(58), dp(32));
+        track.addState(new int[]{android.R.attr.state_checked}, trackOn);
+        track.addState(new int[]{}, trackOff);
+        StateListDrawable thumb = new StateListDrawable();
+        GradientDrawable thumbOn = new GradientDrawable();
+        thumbOn.setShape(GradientDrawable.OVAL);
+        thumbOn.setColor(Color.WHITE);
+        thumbOn.setStroke(dp(1), 0xFFE3EEFF);
+        thumbOn.setSize(dp(26), dp(26));
+        GradientDrawable thumbOff = new GradientDrawable();
+        thumbOff.setShape(GradientDrawable.OVAL);
+        thumbOff.setColor(0xFFD3DCE6);
+        thumbOff.setStroke(dp(1), 0xFFF4F8FC);
+        thumbOff.setSize(dp(26), dp(26));
+        thumb.addState(new int[]{android.R.attr.state_checked}, thumbOn);
+        thumb.addState(new int[]{}, thumbOff);
+        toggle.setTrackDrawable(track);
+        toggle.setThumbDrawable(thumb);
+        toggle.setSwitchMinWidth(dp(60));
+        toggle.setMinHeight(dp(48));
+        toggle.setChecked(checked);
+        toggle.setOnCheckedChangeListener(listener);
+        return toggle;
+    }
+
+    /** Nested panel for a group of related settings inside a card. */
+    private LinearLayout outlinedGroup() {
+        LinearLayout group = vertical();
+        group.setPadding(dp(14), dp(12), dp(14), dp(12));
+        group.setBackground(rounded(GROUP_BG, GROUP_BORDER, 14));
+        return group;
+    }
+
+    /** Visually and functionally disable settings controlled by a parent switch. */
+    private void setDependentGroupEnabled(View view, boolean enabled) {
+        view.setAlpha(enabled ? 1f : 0.58f);
+        view.setEnabled(enabled);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                setDependentGroupEnabled(group.getChildAt(i), enabled);
+            }
+        }
     }
 
     /** Keeps long settings forms readable on a 10-inch+ tablet. */
