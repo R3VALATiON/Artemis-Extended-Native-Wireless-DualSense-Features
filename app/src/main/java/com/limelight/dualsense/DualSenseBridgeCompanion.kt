@@ -61,16 +61,23 @@ object DualSenseBridgeCompanion {
     @JvmStatic fun isRunning(): Boolean = running.get()
     @JvmStatic fun getLastResult(): String = lastResult
 
+    /** Human-readable state for the wired controller diagnostics panel. */
     @JvmStatic fun getDiagnostics(): String =
         "Companion transport: ${if (running.get()) "running" else "idle"}; audio frames written=$framesWritten\n" +
             "Last companion result: $lastResult" +
             (if (lastStatus.isNotEmpty()) "\nCompanion status: $lastStatus" else "")
 
-    /** Starts a 2.2 s full-band stereo sine test using the bridge's audio-haptics path. */
+    /** Starts the default 180 Hz / 85% / 2.2 s full-band stereo test. */
     @JvmStatic fun startFullBandHapticTest(context: Context): Boolean {
         return startFullBandHapticTest(context, 180, 85, 2200L)
     }
 
+    /**
+     * Streams a locally generated stereo sine envelope to the bridge's vendor
+     * bulk OUT endpoint. The bridge firmware forwards it to the physical
+     * DualSense over its own Bluetooth link, including the real 3 kHz/frame
+     * audio-haptics engine rather than the classic low/high motor emulation.
+     */
     @JvmStatic fun startFullBandHapticTest(context: Context, frequencyHz: Int,
                                            amplitudePercent: Int, durationMs: Long): Boolean {
         if (!running.compareAndSet(false, true)) return false
@@ -92,12 +99,14 @@ object DualSenseBridgeCompanion {
         return true
     }
 
+    /** Runs a 2.5 s custom trigger preview through companion command 0x1F. */
     @JvmStatic fun startCustomAdaptiveTriggerPreview(context: Context, mode: Int, target: Int,
                                                      startPercent: Int, wallPercent: Int,
                                                      forcePercent: Int): Boolean {
         return startCustomTriggerEffect(context, true, mode, target, startPercent, wallPercent, forcePercent)
     }
 
+    /** Applies a persistent custom effect through companion command 0x20; reset cancels it. */
     @JvmStatic fun applyCustomAdaptiveTriggerEffect(context: Context, mode: Int, target: Int,
                                                     startPercent: Int, wallPercent: Int,
                                                     forcePercent: Int): Boolean {
@@ -125,6 +134,7 @@ object DualSenseBridgeCompanion {
         return true
     }
 
+    /** Runs one of the firmware's built-in feedback/weapon/vibration trigger tests. */
     @JvmStatic fun startAdaptiveTriggerTest(context: Context, mode: Int): Boolean {
         if (!running.compareAndSet(false, true)) return false
         val modeName = when (mode) {
@@ -147,6 +157,7 @@ object DualSenseBridgeCompanion {
         return true
     }
 
+    /** Clears both trigger test/persistent effects. */
     @JvmStatic fun resetAdaptiveTriggers(context: Context): Boolean {
         if (!running.compareAndSet(false, true)) return false
         lastResult = "Resetting companion adaptive triggers..."

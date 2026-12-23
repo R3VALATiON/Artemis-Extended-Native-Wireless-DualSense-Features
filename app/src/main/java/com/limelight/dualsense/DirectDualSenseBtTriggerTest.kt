@@ -14,8 +14,16 @@ object DirectDualSenseBtTriggerTest {
     private const val EFFECT_WEAPON = 0x25
     private const val EFFECT_VIBRATION = 0x26
 
+    /** Converts a user-facing 1..100 strength into the trigger's 1..8 zone code. */
     private fun strengthValue(percent: Int): Int = (percent.coerceIn(1, 100) * 8 / 100).coerceIn(1, 8)
 
+    /**
+     * Builds the 10 parameter bytes after the effect-type byte. Feedback and
+     * vibration use per-zone active and amplitude bitmasks; weapon uses only
+     * two zone bits plus a strength nibble. Layout follows the DS5_Bridge
+     * companion reference in src/bt.cpp (no Pico hardware is required here
+     * because DirectDualSenseBt writes the final HID report directly).
+     */
     private fun zonesData(position: Int, strength: Int): ByteArray {
         val active = IntArray(10)
         for (zone in position..9) active[zone] = 1
@@ -58,6 +66,7 @@ object DirectDualSenseBtTriggerTest {
         else -> EFFECT_FEEDBACK to feedbackData(strengthPercent)
     }
 
+    /** Applies one of the three built-in companion-style test modes to both triggers. */
     @JvmStatic fun applyBuiltIn(context: Context, mode: Int, strengthPercent: Int): Boolean {
         val (type, data) = effectForMode(mode, strengthPercent)
         return DirectDualSenseBt.setAdaptiveTriggerEffects(context, 0x0c,
@@ -78,6 +87,7 @@ object DirectDualSenseBtTriggerTest {
             left.first.toByte(), right.first.toByte(), left.second, right.second)
     }
 
+    /** Sends the hardware "trigger off" effect so no test resistance remains. */
     @JvmStatic fun reset(context: Context): Boolean =
         DirectDualSenseBt.setAdaptiveTriggerEffects(context, 0x0c, 0, 0, null, null)
 }

@@ -16,6 +16,9 @@ import kotlin.math.sin
  * bridge's audio-haptics function with local Android software and requires no USB.
  */
 object DirectDualSenseBtLocalHaptics {
+    // One DualSense 0x36/0x39 audio-haptics frame carries 64 bytes: 32
+    // interleaved left/right signed 8-bit samples at 3 kHz per actuator.
+    // 32 samples / 3 kHz = 10.6667 ms, the HID report cadence used below.
     private const val FRAME_NANOS = 10_666_667L
     private const val SAMPLE_RATE = 3000.0
     private const val FRAME_BYTES = 64
@@ -35,6 +38,12 @@ object DirectDualSenseBtLocalHaptics {
         "Direct Bluetooth local haptics: ${if (running.get()) "running" else "idle"}; frames=$framesWritten\n" +
             "Last direct Bluetooth haptics result: $lastResult"
 
+    /**
+     * Queues a bounded sine-wave haptics test into DirectDualSenseBt's existing
+     * native-audio owner. The call returns immediately; [getLastResult] is
+     * updated when the worker finishes so the UI can poll it after the report
+     * duration. No USB or external bridge is involved.
+     */
     @JvmStatic fun startFullBandTest(context: Context, frequencyHz: Int,
                                      amplitudePercent: Int, durationMs: Long): Boolean {
         if (!running.compareAndSet(false, true)) return false
@@ -56,6 +65,7 @@ object DirectDualSenseBtLocalHaptics {
         return true
     }
 
+    /** Hybrid park/yield/spin wait: accurate enough for the 10.67 ms report grid. */
     private fun waitUntil(deadline: Long) {
         while (true) {
             val remaining = deadline - System.nanoTime()
@@ -65,6 +75,11 @@ object DirectDualSenseBtLocalHaptics {
         }
     }
 
+    /**
+     * Emits the waveform frame by frame, then queues zero frames so the
+     * existing four-frame prebuffer and Bluetooth batch flush silently before
+     * the native-audio owner is released.
+     */
     private fun runTest(context: Context, frequencyHz: Int, amplitudePercent: Int,
                         durationMs: Long): String {
         if (!DirectDualSenseBt.isDirectHidConnected(context)) {
