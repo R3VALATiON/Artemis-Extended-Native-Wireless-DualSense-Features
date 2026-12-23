@@ -10,6 +10,7 @@ import android.hardware.usb.UsbManager
 import com.limelight.LimeLog
 import java.io.IOException
 import java.util.concurrent.Executors
+import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
@@ -40,11 +41,16 @@ object DualSenseBridgeCompanion {
     private const val CMD_SET_TRIGGER_EFFECT_INTENSITY = 0x0C
     private const val CMD_TEST_ADAPTIVE_TRIGGERS = 0x0D
     private const val CMD_RESET_ADAPTIVE_TRIGGERS = 0x0E
+    private const val CMD_PREVIEW_ADAPTIVE_TRIGGER_EFFECT = 0x1F
+    private const val CMD_APPLY_ADAPTIVE_TRIGGER_EFFECT = 0x20
 
     private val commandSequence = AtomicInteger(1)
     private val running = AtomicBoolean(false)
     private val executor = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "DualSenseBridgeCompanion").apply { isDaemon = true }
+        Thread(task, "DualSenseBridgeCompanion").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY
+        }
     }
     @Volatile private var lastResult = "Companion bridge transport not tested yet"
     @Volatile private var lastStatus = ""
@@ -62,14 +68,55 @@ object DualSenseBridgeCompanion {
 
     /** Starts a 2.2 s full-band stereo sine test using the bridge's audio-haptics path. */
     @JvmStatic fun startFullBandHapticTest(context: Context): Boolean {
+        return startFullBandHapticTest(context, 180, 85, 2200L)
+    }
+
+    @JvmStatic fun startFullBandHapticTest(context: Context, frequencyHz: Int,
+                                           amplitudePercent: Int, durationMs: Long): Boolean {
         if (!running.compareAndSet(false, true)) return false
-        lastResult = "Starting companion full-band haptics test..."
+        val frequency = frequencyHz.coerceIn(40, 400)
+        val amplitude = amplitudePercent.coerceIn(5, 100)
+        val duration = durationMs.coerceIn(250L, 10000L)
+        lastResult = "Starting companion full-band haptics: ${frequency} Hz, ${amplitude}%, ${duration} ms..."
         val appContext = context.applicationContext
         executor.execute {
             try {
-                lastResult = runHapticTest(appContext, 2200L)
+                lastResult = runHapticTest(appContext, duration, frequency, amplitude)
             } catch (e: Throwable) {
                 lastResult = "Companion test failed: ${e.javaClass.simpleName}: ${e.message}"
+                LimeLog.warning(lastResult)
+            } finally {
+                running.set(false)
+            }
+        }
+        return true
+    }
+
+    @JvmStatic fun startCustomAdaptiveTriggerPreview(context: Context, mode: Int, target: Int,
+                                                     startPercent: Int, wallPercent: Int,
+                                                     forcePercent: Int): Boolean {
+        return startCustomTriggerEffect(context, true, mode, target, startPercent, wallPercent, forcePercent)
+    }
+
+    @JvmStatic fun applyCustomAdaptiveTriggerEffect(context: Context, mode: Int, target: Int,
+                                                    startPercent: Int, wallPercent: Int,
+                                                    forcePercent: Int): Boolean {
+        return startCustomTriggerEffect(context, false, mode, target, startPercent, wallPercent, forcePercent)
+    }
+
+    private fun startCustomTriggerEffect(context: Context, preview: Boolean, mode: Int, target: Int,
+                                         startPercent: Int, wallPercent: Int, forcePercent: Int): Boolean {
+        if (!running.compareAndSet(false, true)) return false
+        val appContext = context.applicationContext
+        val modeName = when (mode) { 1 -> "weapon"; 2 -> "vibration"; else -> "feedback" }
+        val targetName = when (target) { 1 -> "L2"; 2 -> "R2"; else -> "both" }
+        lastResult = "Starting companion custom trigger ${if (preview) "preview" else "apply"}..."
+        executor.execute {
+            try {
+                lastResult = runCustomTriggerEffect(appContext, preview, mode, target,
+                    startPercent, wallPercent, forcePercent, modeName, targetName)
+            } catch (e: Throwable) {
+                lastResult = "Custom trigger effect failed: ${e.javaClass.simpleName}: ${e.message}"
                 LimeLog.warning(lastResult)
             } finally {
                 running.set(false)
@@ -241,7 +288,8 @@ object DualSenseBridgeCompanion {
         framesWritten++
     }
 
-    private fun runHapticTest(context: Context, durationMs: Long): String {
+    private fun runHapticTest(context: Context, durationMs: Long,
+                              frequencyHz: Int, amplitudePercent: Int): String {
         val found = findBridge(context) ?: throw IOException("No DS5_Bridge companion vendor interface found")
         val manager = found.first
         val bridge = found.second
@@ -264,21 +312,33 @@ object DualSenseBridgeCompanion {
             val start = System.nanoTime()
             var nextDeadline = start
             val frameCount = ((durationMs * 1_000_000L) / FRAME_NANOS).toInt().coerceAtLeast(1)
+            val amplitude = (amplitudePercent.coerceIn(5, 100) * 127 / 100).coerceAtLeast(1)
+            val phaseStep = 2.0 * PI * frequencyHz / AUDIO_FRAME_RATE
             var phase = 0.0
             var sequence = 0
+            var maxLateUs = 0L
             val envelope = ByteArray(64)
             for (frame in 0 until frameCount) {
                 for (sample in 0 until 32) {
-                    val value = (sin(phase) * 108.0).toInt().toByte()
+                    val value = (sin(phase) * amplitude).toInt().toByte()
                     envelope[sample * 2] = value
                     envelope[sample * 2 + 1] = value
-                    phase += 2.0 * PI * 180.0 / AUDIO_FRAME_RATE
+                    phase += phaseStep
                     if (phase > 2.0 * PI) phase -= 2.0 * PI
                 }
                 writeHapticFrame(connection, bridge, sequence++, envelope)
                 nextDeadline += FRAME_NANOS
-                val remainingMs = (nextDeadline - System.nanoTime()) / 1_000_000L
-                if (remainingMs > 1L) Thread.sleep(remainingMs)
+                // Park most of the interval, yield for the final fraction, then
+                // spin to an absolute deadline so reports never burst early or
+                // accumulate whole-millisecond sleep rounding error.
+                while (true) {
+                    val remaining = nextDeadline - System.nanoTime()
+                    if (remaining <= 0L) break
+                    if (remaining > 2_000_000L) LockSupport.parkNanos(remaining - 1_000_000L)
+                    else if (remaining > 250_000L) Thread.yield()
+                }
+                val lateUs = ((System.nanoTime() - nextDeadline).coerceAtLeast(0L)) / 1_000L
+                if (lateUs > maxLateUs) maxLateUs = lateUs
             }
             // Two zero frames flush the firmware's two-frame haptic batch.
             repeat(4) { writeHapticFrame(connection, bridge, sequence++, ByteArray(64)) }
@@ -287,7 +347,8 @@ object DualSenseBridgeCompanion {
             lastStatus = after
             val elapsedMs = (System.nanoTime() - start) / 1_000_000L
             return "Companion full-band haptics OK: wrote $frameCount frames + 4 zero frames " +
-                "in ${elapsedMs}ms (180 Hz stereo envelope, gain 100%). After: $after"
+                "in ${elapsedMs}ms (${frequencyHz} Hz stereo, amplitude ${amplitudePercent}%, gain 100%, " +
+                "max scheduler lateness ${maxLateUs / 1000.0} ms). After: $after"
         } finally {
             if (claimed) {
                 try { connection.releaseInterface(bridge.intf) } catch (_: Throwable) { }
@@ -318,6 +379,44 @@ object DualSenseBridgeCompanion {
             lastStatus = after
             return "Companion adaptive trigger test started: $modeName (both triggers), " +
                 "intensity 100%; firmware auto-clears after 2.5 s. After: $after"
+        } finally {
+            if (claimed) {
+                try { connection.releaseInterface(bridge.intf) } catch (_: Throwable) { }
+            }
+            connection.close()
+        }
+    }
+
+    private fun runCustomTriggerEffect(context: Context, preview: Boolean, mode: Int, target: Int,
+                                       startPercent: Int, wallPercent: Int, forcePercent: Int,
+                                       modeName: String, targetName: String): String {
+        val found = findBridge(context) ?: throw IOException("No DS5_Bridge companion vendor interface found")
+        val bridge = found.second
+        if (!found.first.hasPermission(bridge.device)) throw IOException("USB permission not granted")
+        val connection = found.first.openDevice(bridge.device) ?: throw IOException("Could not open USB device")
+        var claimed = false
+        try {
+            claimed = connection.claimInterface(bridge.intf, true)
+            if (!claimed) throw IOException("Could not claim companion interface ${bridge.intf.id}")
+            val status = getReport(connection, bridge.intf, REPORT_STATUS)
+            lastStatus = parseStatus(status)
+            if (!lastStatus.contains("controllerConnected=true")) {
+                throw IOException("Bridge reports controller not connected ($lastStatus)")
+            }
+            sendCommand(connection, bridge.intf, status, CMD_SET_TRIGGER_EFFECT_INTENSITY, 100)
+            val value = (mode.coerceIn(0, 2)) or (target.coerceIn(0, 2) shl 8)
+            val extra = byteArrayOf(startPercent.coerceIn(0, 100).toByte(),
+                wallPercent.coerceIn(0, 100).toByte(), forcePercent.coerceIn(0, 100).toByte())
+            val commandId = if (preview) CMD_PREVIEW_ADAPTIVE_TRIGGER_EFFECT else CMD_APPLY_ADAPTIVE_TRIGGER_EFFECT
+            sendCommand(connection, bridge.intf, status, commandId, value, extra)
+            Thread.sleep(120L)
+            val after = parseStatus(getReport(connection, bridge.intf, REPORT_STATUS))
+            lastStatus = after
+            return "Companion custom trigger ${if (preview) "preview" else "apply"}: " +
+                "$modeName target=$targetName start=${startPercent}% wall/frequency=${wallPercent}% " +
+                "force=${forcePercent}%" +
+                (if (preview) "; auto-clears after 2.5 s. " else "; persistent until reset/override. ") +
+                "After: $after"
         } finally {
             if (claimed) {
                 try { connection.releaseInterface(bridge.intf) } catch (_: Throwable) { }

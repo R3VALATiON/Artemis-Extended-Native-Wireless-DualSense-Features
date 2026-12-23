@@ -59,6 +59,17 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private LinearLayout toolsPanel;
     private LinearLayout microphoneTestPanel;
     private LinearLayout wiredDiagnosticsPanel;
+    private LinearLayout companionTriggerLab;
+    private Spinner companionTriggerModeSpinner;
+    private Spinner companionTriggerTargetSpinner;
+    private SeekBar companionTriggerStartBar;
+    private SeekBar companionTriggerWallBar;
+    private SeekBar companionTriggerForceBar;
+    private TextView companionTriggerLabStatus;
+    private SeekBar companionFrequencyBar;
+    private SeekBar companionAmplitudeBar;
+    private TextView companionFrequencyLabel;
+    private TextView companionAmplitudeLabel;
     private TextView wiredStatusTitle;
     private TextView wiredBatteryView;
     private TextView usbBridgeStatus;
@@ -193,6 +204,23 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         wiredMotorTests.addView(actionButton("Right motor only", false,
                 view -> testWiredMotor(false)), weightedWithMargin());
         usbBridge.addView(wiredMotorTests, match(dp(2)));
+        TextView companionHapticsTitle = text("Companion full-band haptics controls", 15, Color.WHITE);
+        companionHapticsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        companionHapticsTitle.setPadding(0, dp(8), 0, dp(2));
+        usbBridge.addView(companionHapticsTitle);
+        companionFrequencyLabel = text("Frequency: 180 Hz", 13, Color.WHITE);
+        usbBridge.addView(companionFrequencyLabel);
+        companionFrequencyBar = slider(360, 140, progress ->
+                companionFrequencyLabel.setText("Frequency: " + (progress + 40) + " Hz"));
+        usbBridge.addView(companionFrequencyBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        companionAmplitudeLabel = text("Amplitude: 85%", 13, Color.WHITE);
+        companionAmplitudeLabel.setPadding(0, dp(4), 0, 0);
+        usbBridge.addView(companionAmplitudeLabel);
+        companionAmplitudeBar = slider(95, 80, progress ->
+                companionAmplitudeLabel.setText("Amplitude: " + (progress + 5) + "%"));
+        usbBridge.addView(companionAmplitudeBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         usbBridge.addView(actionButton("Test full-band companion haptics", false,
                 view -> startCompanionHapticsTest()), match(dp(2)));
         LinearLayout companionTriggerTests = horizontal();
@@ -205,6 +233,8 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         usbBridge.addView(companionTriggerTests, match(dp(2)));
         usbBridge.addView(actionButton("Reset companion adaptive triggers", false,
                 view -> resetCompanionAdaptiveTriggers()), match(dp(2)));
+        usbBridge.addView(actionButton("Open companion custom trigger lab", false,
+                view -> togglePanel(companionTriggerLab)), match(dp(2)));
         wiredInputTestButton = actionButton("Start controller input test", false, view -> {
             wiredInputTestActive = !wiredInputTestActive;
             wiredInputTestButton.setText(wiredInputTestActive ?
@@ -219,6 +249,10 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         wiredInputStatus.setPadding(0, dp(4), 0, 0);
         usbBridge.addView(wiredInputStatus);
         root.addView(usbBridge, match(dp(12)));
+
+        companionTriggerLab = buildCompanionTriggerLab();
+        companionTriggerLab.setVisibility(View.GONE);
+        root.addView(companionTriggerLab, match(dp(8)));
 
         wiredDiagnosticsPanel = card();
         wiredDiagnosticsPanel.setVisibility(View.GONE);
@@ -383,6 +417,51 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         toolsPanel.setVisibility(View.GONE);
         root.addView(toolsPanel, match(dp(12)));
         return pageScroll;
+    }
+
+    private LinearLayout buildCompanionTriggerLab() {
+        LinearLayout panel = card();
+        panel.addView(panelHeader("Companion adaptive trigger lab",
+                "Custom adaptive-trigger effects via the DS5_Bridge companion", panel));
+        TextView description = text("Start is the trigger-travel position. Wall is the wall position for weapon " +
+                "effects or frequency for vibration. Force is the effect strength. Preview lasts 2.5 seconds; " +
+                "Apply persists until reset or a game overrides it.", 13, TEXT_SECONDARY);
+        description.setPadding(0, dp(8), 0, dp(4));
+        panel.addView(description);
+        companionTriggerModeSpinner = spinner(new String[]{"Feedback", "Weapon", "Vibration"});
+        panel.addView(labelled("Effect mode", companionTriggerModeSpinner));
+        companionTriggerTargetSpinner = spinner(new String[]{"Both triggers (L2 + R2)", "L2 only", "R2 only"});
+        panel.addView(labelled("Target", companionTriggerTargetSpinner));
+        TextView startLabel = text("Start position: 25%", 13, Color.WHITE);
+        panel.addView(startLabel);
+        companionTriggerStartBar = slider(100, 25, progress ->
+                startLabel.setText("Start position: " + progress + "%"));
+        panel.addView(companionTriggerStartBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView wallLabel = text("Wall / frequency: 70%", 13, Color.WHITE);
+        wallLabel.setPadding(0, dp(4), 0, 0);
+        panel.addView(wallLabel);
+        companionTriggerWallBar = slider(100, 70, progress ->
+                wallLabel.setText("Wall / frequency: " + progress + "%"));
+        panel.addView(companionTriggerWallBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView forceLabel = text("Force / strength: 80%", 13, Color.WHITE);
+        forceLabel.setPadding(0, dp(4), 0, 0);
+        panel.addView(forceLabel);
+        companionTriggerForceBar = slider(100, 80, progress ->
+                forceLabel.setText("Force / strength: " + progress + "%"));
+        panel.addView(companionTriggerForceBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout actions = horizontal();
+        actions.addView(actionButton("Preview custom effect (2.5 s)", false,
+                view -> startCompanionCustomTrigger(true)), weightedWithMargin());
+        actions.addView(actionButton("Apply custom effect", false,
+                view -> startCompanionCustomTrigger(false)), weightedWithMargin());
+        panel.addView(actions, match(dp(4)));
+        companionTriggerLabStatus = text("Custom trigger lab idle.", 13, TEXT_SECONDARY);
+        companionTriggerLabStatus.setPadding(0, dp(4), 0, 0);
+        panel.addView(companionTriggerLabStatus);
+        return panel;
     }
 
     private LinearLayout buildMicrophoneTestPanel() {
@@ -695,14 +774,42 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     }
 
     private void startCompanionHapticsTest() {
-        if (DualSenseBridgeCompanion.startFullBandHapticTest(getApplicationContext())) {
-            wiredInputStatus.setText("Companion full-band haptics: streaming 2.2 s stereo test...");
+        int frequencyHz = companionFrequencyBar.getProgress() + 40;
+        int amplitudePercent = companionAmplitudeBar.getProgress() + 5;
+        if (DualSenseBridgeCompanion.startFullBandHapticTest(getApplicationContext(),
+                frequencyHz, amplitudePercent, 2200L)) {
+            wiredInputStatus.setText("Companion full-band haptics: " + frequencyHz + " Hz, " +
+                    amplitudePercent + "% for 2.2 s...");
             mainHandler.postDelayed(() -> {
                 wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
                 refresh();
             }, 2800);
         } else {
             wiredInputStatus.setText("Companion full-band haptics test is already running...");
+        }
+    }
+
+    private void startCompanionCustomTrigger(boolean preview) {
+        int mode = companionTriggerModeSpinner.getSelectedItemPosition();
+        int target = companionTriggerTargetSpinner.getSelectedItemPosition();
+        int start = companionTriggerStartBar.getProgress();
+        int wall = companionTriggerWallBar.getProgress();
+        int force = companionTriggerForceBar.getProgress();
+        boolean started = preview
+                ? DualSenseBridgeCompanion.startCustomAdaptiveTriggerPreview(
+                        getApplicationContext(), mode, target, start, wall, force)
+                : DualSenseBridgeCompanion.applyCustomAdaptiveTriggerEffect(
+                        getApplicationContext(), mode, target, start, wall, force);
+        if (started) {
+            companionTriggerLabStatus.setText(preview ? "Sending custom preview..." : "Sending custom apply...");
+            mainHandler.postDelayed(() -> {
+                String result = DualSenseBridgeCompanion.getLastResult();
+                companionTriggerLabStatus.setText(result);
+                wiredInputStatus.setText(result);
+                refresh();
+            }, 700);
+        } else {
+            companionTriggerLabStatus.setText("Companion operation already running...");
         }
     }
 
@@ -907,6 +1014,20 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     }
 
     private interface ValueListener { void onValue(int value); }
+
+    private SeekBar slider(int max, int initial, ValueListener listener) {
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max);
+        bar.setProgress(initial);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                listener.onValue(progress);
+            }
+            public void onStartTrackingTouch(SeekBar seekBar) { }
+            public void onStopTrackingTouch(SeekBar seekBar) { }
+        });
+        return bar;
+    }
 
     private View colorSlider(String name, int initial, ValueListener listener) {
         SeekBar bar = new SeekBar(this);
