@@ -185,9 +185,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private volatile long nativeFeedbackLastAckMs;
     private volatile boolean nativeFeedbackAckEnabled;
     private volatile int effectiveStreamBitrate;
+    private volatile boolean nativeFeedbackSuspended;
+    private volatile int nativeFeedbackGeneration;
     private final Runnable nativeFeedbackTick = new Runnable() {
         @Override public void run() {
-            if (!connected) return;
+            int generation = nativeFeedbackGeneration;
+            if (!connected || nativeFeedbackSuspended || generation != nativeFeedbackGeneration) return;
             long now = android.os.SystemClock.elapsedRealtime();
             android.content.SharedPreferences prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(Game.this);
             String mode = prefs.getString(com.limelight.dualsense.NativeFeedbackPolicy.MODE_PREF, "auto");
@@ -197,6 +200,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                     prefs.getBoolean(com.limelight.dualsense.NativeFeedbackPolicy.NATIVE_CONTROLLER_PREF, true),
                     !"off".equals(prefConfig.dualSenseAudioMode), effectiveStreamBitrate,
                     nativeFeedbackConnectionPoor, rtt, now);
+            // A desired-state change invalidates any old enabled ACK before the
+            // send can be blocked or delayed. A fresh ACK for the new request is
+            // required; same-state 2 s renewals keep the current admission.
+            if (enabled != nativeFeedbackRequested) {
+                nativeFeedbackAckEnabled = false;
+                nativeFeedbackLastAckMs = 0;
+            }
             if (now >= nativeFeedbackNextAttemptMs &&
                     (now - nativeFeedbackLastSentMs >= 2000 || enabled != nativeFeedbackRequested)) {
                 int requestId = (nativeFeedbackRequestId + 1) & 0xffff;
@@ -209,11 +219,33 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 // a bounded two-second backoff instead of pretending success.
                 nativeFeedbackNextAttemptMs = now + 2000;
             }
+            if (nativeFeedbackSuspended || generation != nativeFeedbackGeneration) {
+                DualSenseAudioBridge.setNetworkAllowed(false);
+                return;
+            }
             DualSenseAudioBridge.setNetworkAllowed(enabled && nativeFeedbackAckEnabled &&
                     now - nativeFeedbackLastAckMs < 6000);
             timerHandler.postDelayed(this, 500);
         }
     };
+
+    /** Applies a live audio-route menu choice to the same cache used by policy ticks. */
+    public void applyDualSenseAudioRoute(String selectedMode) {
+        String normalized = ("usb_speaker".equals(selectedMode) || "usb_headset".equals(selectedMode) ||
+                "haptics_only".equals(selectedMode) || "off".equals(selectedMode)) ? selectedMode : "auto";
+        PreferenceManager.getDefaultSharedPreferences(this).edit()
+                .putString(PreferenceConfiguration.DUALSENSE_AUDIO_MODE_PREF_STRING, normalized).apply();
+        if (prefConfig != null) prefConfig.dualSenseAudioMode = normalized;
+        DualSenseAudioBridge.configure(normalized,
+                prefConfig != null ? prefConfig.dualSenseControllerVolume :
+                        PreferenceManager.getDefaultSharedPreferences(this).getInt(
+                                PreferenceConfiguration.DUALSENSE_CONTROLLER_VOLUME_PREF_STRING, 100));
+        if ("off".equals(normalized)) {
+            DualSenseAudioBridge.setNetworkAllowed(false);
+        }
+        timerHandler.removeCallbacks(nativeFeedbackTick);
+        if (connected && !nativeFeedbackSuspended) timerHandler.post(nativeFeedbackTick);
+    }
 
     public String nativeFeedbackTrafficStatus() {
         if (nativeFeedbackRequested && (nativeFeedbackLastAckMs == 0 ||
@@ -3977,6 +4009,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     }
 
     private void stopConnection() {
+        nativeFeedbackGeneration++;
+        nativeFeedbackSuspended = true;
         timerHandler.removeCallbacks(nativeFeedbackTick);
         DualSenseAudioBridge.setNetworkAllowed(false);
         if (connecting || connected) {
@@ -4093,6 +4127,10 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     public void connectionTerminated(final int errorCode) {
+        nativeFeedbackGeneration++;
+        nativeFeedbackSuspended = true;
+        timerHandler.removeCallbacks(nativeFeedbackTick);
+        DualSenseAudioBridge.setNetworkAllowed(false);
         DualSenseAudioBridge.stop();
         DualSenseMicrophoneBridge.stop();
         // Perform a connection test if the failure could be due to a blocked port
@@ -4220,6 +4258,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
                 connected = true;
                 connecting = false;
+                nativeFeedbackGeneration++;
+                nativeFeedbackSuspended = false;
+                nativeFeedbackPolicy.reset();
                 nativeFeedbackLastAckMs = nativeFeedbackLastSentMs = 0;
                 nativeFeedbackNextAttemptMs = 0;
                 nativeFeedbackAckEnabled = false;

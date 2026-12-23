@@ -455,6 +455,7 @@ object DualSenseAudioBridge {
     }
 
     @JvmStatic @Synchronized fun stop() {
+        networkAllowed = false
         streamActive = false
         // The physical wired controller needs a continuous four-channel ISO
         // clock even between host audio packets and between stream sessions.

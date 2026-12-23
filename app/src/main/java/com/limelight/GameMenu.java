@@ -4191,11 +4191,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     private void addAudioRouteOption(List<MenuOption> options, String mode, String label,
                                      GameInputDevice device) {
         options.add(new MenuOption("audio_" + mode, label, () -> {
-            PreferenceManager.getDefaultSharedPreferences(game).edit()
-                    .putString(PreferenceConfiguration.DUALSENSE_AUDIO_MODE_PREF_STRING, mode).apply();
-            DualSenseAudioBridge.configure(mode, PreferenceManager.getDefaultSharedPreferences(game).getInt(
-                    PreferenceConfiguration.DUALSENSE_CONTROLLER_VOLUME_PREF_STRING,
-                    PreferenceConfiguration.DEFAULT_DUALSENSE_CONTROLLER_VOLUME));
+            game.applyDualSenseAudioRoute(mode);
             showDualSenseAudioRouteMenu(device);
         }));
     }

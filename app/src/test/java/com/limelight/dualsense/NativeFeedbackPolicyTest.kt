@@ -37,4 +37,14 @@ class NativeFeedbackPolicyTest {
         assertFalse(policy.evaluate("auto", true, true, 50000, false, 100, 23000))
         assertTrue(policy.evaluate("auto", true, true, 50000, false, 100, 43000))
     }
+
+    @Test fun resetRequiresFreshRecoveryWindowForNewSession() {
+        val policy = NativeFeedbackPolicy()
+        assertFalse(policy.evaluate("auto", true, true, 50000, false, 10, 0))
+        assertTrue(policy.evaluate("auto", true, true, 50000, false, 10, 20000))
+        policy.reset()
+        assertFalse(policy.evaluate("auto", true, true, 50000, false, 10, 21000))
+        assertFalse(policy.evaluate("auto", true, true, 50000, false, 10, 40999))
+        assertTrue(policy.evaluate("auto", true, true, 50000, false, 10, 41000))
+    }
 }

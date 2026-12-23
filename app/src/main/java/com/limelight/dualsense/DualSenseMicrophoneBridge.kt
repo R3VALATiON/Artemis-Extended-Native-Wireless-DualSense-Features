@@ -28,8 +28,16 @@ object DualSenseMicrophoneBridge {
     @Volatile private var selectedSource = SOURCE_OFF
     @Volatile private var recoveryContext: Context? = null
     @Volatile private var muted = false
+    @Volatile private var hardwareMuted = false
     @Volatile private var running = false
     private val stopRequested = AtomicBoolean(false)
+    private val workerGeneration = AtomicLong(0L)
+    private val nativeLock = Any()
+    private const val CAPTURE_NONE = 0
+    private const val CAPTURE_BLUETOOTH_HCI = 1
+    private const val CAPTURE_BLUETOOTH_DIRECT = 2
+    private const val CAPTURE_RECORDER = 3
+    @Volatile private var captureRoute = CAPTURE_NONE
     private var captureThread: Thread? = null
     private var bluetoothDecodeThread: Thread? = null
     private var recorder: AudioRecord? = null
@@ -44,7 +52,7 @@ object DualSenseMicrophoneBridge {
     @Volatile private var lastBluetoothFrameAtMs = 0L
     @Volatile private var lastBluetoothStreamSendAtMs = 0L
 
-    @JvmStatic fun configure(source: String?) {
+    @JvmStatic @Synchronized fun configure(source: String?) {
         val normalized = when (source) {
             SOURCE_DEVICE, SOURCE_DUALSENSE -> source
             else -> SOURCE_OFF
@@ -58,8 +66,11 @@ object DualSenseMicrophoneBridge {
     }
 
     @JvmStatic fun selectedSource(): String = selectedSource
-    @JvmStatic fun isMuted(): Boolean = muted
+    private fun forwardingMuted(): Boolean = muted || hardwareMuted
+    @JvmStatic fun isMuted(): Boolean = forwardingMuted()
     @JvmStatic fun isRunning(): Boolean = running
+    @JvmStatic fun isDirectBluetoothCaptureActive(): Boolean =
+        running && captureRoute == CAPTURE_BLUETOOTH_DIRECT && selectedSource == SOURCE_DUALSENSE
 
     @JvmStatic fun registerRecovery() {
         FailClosedCenter.registerRetry(FAIL_CLOSED_ID) { context ->
@@ -82,21 +93,47 @@ object DualSenseMicrophoneBridge {
     }
 
     @JvmStatic fun setMuted(value: Boolean): Boolean {
-        if (muted == value) return muted
-        muted = value
-        runCatching { DualSenseMicrophoneNative.resetBufferedAudio() }
-        DualSenseWiredOutput.setMicrophoneMuted(value)
-        DualSenseBridge.setMicrophoneMuted(value)
-        DirectDualSenseBt.setMicrophoneMuted(value)
-        LimeLog.info("DualSense microphone forwarding " + if (value) "muted" else "unmuted")
-        return muted
+        synchronized(nativeLock) {
+            if (muted == value) return forwardingMuted()
+            muted = value
+            // Clear queued BT frames and the native half-frame at the same
+            // boundary so pre-mute audio cannot be sent after unmuting.
+            bluetoothFrameQueue.clear()
+            val reset = runCatching { DualSenseMicrophoneNative.resetBufferedAudio() }
+            if (!value && reset.isFailure) {
+                muted = true
+                failClosed("Refusing unmute: microphone codec reset failed")
+                return true
+            }
+            DualSenseWiredOutput.setMicrophoneMuted(value)
+            DualSenseBridge.setMicrophoneMuted(value)
+            DirectDualSenseBt.setMicrophoneMuted(value)
+            LimeLog.info("DualSense microphone forwarding " + if (value) "muted" else "unmuted")
+            return forwardingMuted()
+        }
     }
 
     @JvmStatic fun toggleMuted(): Boolean = setMuted(!muted)
 
+    /** Hardware mute is an additional observed gate; it can never clear software mute. */
+    @JvmStatic fun observeHardwareMute(observed: Boolean) {
+        if (!isDirectBluetoothCaptureActive() || hardwareMuted == observed) return
+        synchronized(nativeLock) {
+            if (!isDirectBluetoothCaptureActive() || hardwareMuted == observed) return
+            hardwareMuted = observed
+            if (observed) {
+                bluetoothFrameQueue.clear()
+                runCatching { DualSenseMicrophoneNative.resetBufferedAudio() }
+            }
+            LimeLog.info("DualSense hardware microphone mute observed=$observed; software mute=$muted")
+        }
+    }
+
     @JvmStatic @Synchronized fun start(context: Context): Boolean {
         recoveryContext = context.applicationContext
         stop()
+        hardwareMuted = false
+        val generation = workerGeneration.incrementAndGet()
         if (selectedSource == SOURCE_OFF) {
             return false
         }
@@ -116,8 +153,11 @@ object DualSenseMicrophoneBridge {
                 DualSenseMicrophoneNative.stop()
                 return failClosed("Bluetooth microphone codec failed to start for the HCI bridge")
             }
+            if (!DualSenseBridge.setBluetoothMicrophoneCapture(true)) {
+                DualSenseMicrophoneNative.stop()
+                return failClosed("HCI bridge refused microphone capture enablement")
+            }
             DualSenseBridge.setMicrophoneMuted(muted)
-            DualSenseBridge.setBluetoothMicrophoneCapture(true)
             DualSenseWiredOutput.setMicrophoneMuted(muted)
             bluetoothFrameQueue.clear()
             bluetoothFramesDropped = 0
@@ -128,8 +168,9 @@ object DualSenseMicrophoneBridge {
             lastBluetoothFrameAtMs = 0L
             lastBluetoothStreamSendAtMs = 0L
             stopRequested.set(false)
+            captureRoute = CAPTURE_BLUETOOTH_HCI
             running = true
-            bluetoothDecodeThread = Thread(::bluetoothDecodeLoop,
+            bluetoothDecodeThread = Thread({ bluetoothDecodeLoop(generation) },
                 "DualSenseBluetoothMicrophone").apply {
                 isDaemon = true
                 start()
@@ -153,14 +194,16 @@ object DualSenseMicrophoneBridge {
             lastBluetoothFrameAtMs = 0L
             lastBluetoothStreamSendAtMs = 0L
             stopRequested.set(false)
+            captureRoute = CAPTURE_BLUETOOTH_DIRECT
             running = true
-            bluetoothDecodeThread = Thread(::bluetoothDecodeLoop,
+            bluetoothDecodeThread = Thread({ bluetoothDecodeLoop(generation) },
                 "DirectDualSenseBluetoothMicrophone").apply {
                 isDaemon = true
                 start()
             }
             if (!DirectDualSenseBt.setBluetoothMicrophoneCapture(true)) {
                 running = false
+                captureRoute = CAPTURE_NONE
                 bluetoothDecodeThread?.interrupt()
                 bluetoothDecodeThread = null
                 DualSenseMicrophoneNative.stop()
@@ -169,6 +212,11 @@ object DualSenseMicrophoneBridge {
             FailClosedCenter.recordSuccess(context, FAIL_CLOSED_ID)
             LimeLog.info("Direct DualSense Bluetooth microphone capture armed")
             return true
+        }
+
+        if (selectedSource == SOURCE_DUALSENSE && Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            DualSenseMicrophoneNative.stop()
+            return failClosed("DualSense USB microphone route verification requires Android 7 or newer")
         }
 
         val minBuffer = AudioRecord.getMinBufferSize(48_000,
@@ -183,18 +231,25 @@ object DualSenseMicrophoneBridge {
             return false
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && selectedSource == SOURCE_DUALSENSE) {
+        var selectedDualSenseMic: AudioDeviceInfo? = null
+        if (selectedSource == SOURCE_DUALSENSE) {
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val controllerMic = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            val candidates = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS).filter {
+                isConfirmedDualSenseUsbMic(it)
             }
-            if (controllerMic == null) {
+            if (candidates.size != 1) {
                 audioRecord.release()
                 DualSenseMicrophoneNative.stop()
-                return failClosed("DualSense USB microphone endpoint not found; connect the controller over USB")
+                return failClosed(if (candidates.isEmpty())
+                    "Confirmed DualSense USB microphone endpoint not found"
+                else "Ambiguous USB microphone endpoints; refusing to guess the DualSense microphone")
             }
+            val controllerMic = candidates[0]
+            selectedDualSenseMic = controllerMic
             if (!audioRecord.setPreferredDevice(controllerMic)) {
-                LimeLog.warning("Android refused the DualSense microphone preferred audio route")
+                audioRecord.release()
+                DualSenseMicrophoneNative.stop()
+                return failClosed("Android refused the confirmed DualSense microphone route")
             }
         }
 
@@ -210,23 +265,22 @@ object DualSenseMicrophoneBridge {
             DualSenseMicrophoneNative.stop()
             return failClosed("Microphone capture did not enter recording state")
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-            selectedSource == SOURCE_DUALSENSE) {
+        if (selectedSource == SOURCE_DUALSENSE) {
             val routed = audioRecord.routedDevice
-            val routedType = routed?.type
-            if (routed == null || (routedType != AudioDeviceInfo.TYPE_USB_DEVICE &&
-                    routedType != AudioDeviceInfo.TYPE_USB_HEADSET)) {
+            if (routed == null || !isConfirmedDualSenseUsbMic(routed) ||
+                selectedDualSenseMic == null || routed.id != selectedDualSenseMic.id) {
                 try { audioRecord.stop() } catch (_: Throwable) { }
                 audioRecord.release()
                 DualSenseMicrophoneNative.stop()
-                return failClosed("Refused capture: active microphone route is not the USB DualSense microphone")
+                return failClosed("Refused capture: active microphone route is not the confirmed DualSense USB microphone")
             }
         }
 
         recorder = audioRecord
         stopRequested.set(false)
+        captureRoute = CAPTURE_RECORDER
         running = true
-        captureThread = Thread({ captureLoop(audioRecord) }, "DualSenseMicrophone").apply {
+        captureThread = Thread({ captureLoop(audioRecord, generation) }, "DualSenseMicrophone").apply {
             isDaemon = true
             start()
         }
@@ -239,7 +293,7 @@ object DualSenseMicrophoneBridge {
 
     /** Called only for filtered BT Duplex 0xD4 Opus frames. */
     @JvmStatic fun onBluetoothOpusFrame(opus: ByteArray) {
-        if (!running || selectedSource != SOURCE_DUALSENSE || muted || opus.isEmpty()) return
+        if (!running || selectedSource != SOURCE_DUALSENSE || forwardingMuted() || opus.isEmpty()) return
         bluetoothFramesReceived.incrementAndGet()
         lastBluetoothFrameAtMs = android.os.SystemClock.elapsedRealtime()
         // Keep the newest audio when a transient network stall occurs. This is
@@ -255,9 +309,10 @@ object DualSenseMicrophoneBridge {
         }
     }
 
-    private fun bluetoothDecodeLoop() {
+    private fun bluetoothDecodeLoop(generation: Long) {
         try {
-            while (!stopRequested.get() && running && selectedSource == SOURCE_DUALSENSE) {
+            while (!stopRequested.get() && running && selectedSource == SOURCE_DUALSENSE &&
+                workerGeneration.get() == generation) {
                 val opus = bluetoothFrameQueue.take()
                 // The Bluetooth DualSense microphone uses its own 10 ms Opus
                 // framing. Decode it locally, then feed the normal 48 kHz/20 ms
@@ -265,24 +320,42 @@ object DualSenseMicrophoneBridge {
                 // same stream format as an Android-device microphone capture.
                 // This intentionally keeps the controller-radio cadence out of
                 // the encrypted host microphone transport.
-                if (!muted) {
-                    val result = DualSenseMicrophoneNative.decodeBluetoothAndSend(opus)
-                    // A successful result of 0 represents one complete 20 ms
-                    // Moonlight packet; 1 means the first 10 ms BT half was
-                    // buffered locally and is expected.
-                    if (result == 0) {
-                        bluetoothStreamFramesSent.incrementAndGet()
-                        lastBluetoothStreamSendAtMs = android.os.SystemClock.elapsedRealtime()
-                    } else if (result < 0) {
-                        bluetoothStreamFailures.incrementAndGet()
+                synchronized(nativeLock) {
+                    if (!forwardingMuted() && workerGeneration.get() == generation) {
+                        val result = DualSenseMicrophoneNative.decodeBluetoothAndSend(opus)
+                        if (workerGeneration.get() == generation) {
+                            // A successful result of 0 represents one complete 20 ms
+                            // Moonlight packet; 1 means the first 10 ms BT half was
+                            // buffered locally and is expected.
+                            if (result == 0) {
+                                bluetoothStreamFramesSent.incrementAndGet()
+                                lastBluetoothStreamSendAtMs = android.os.SystemClock.elapsedRealtime()
+                            } else if (result < 0) {
+                                bluetoothStreamFailures.incrementAndGet()
+                            }
+                        }
                     }
                 }
             }
         } catch (_: InterruptedException) {
             // Normal shutdown.
         } catch (error: Throwable) {
-            LimeLog.warning("DualSense Bluetooth microphone worker stopped: ${error.message}")
+            if (workerGeneration.get() == generation) {
+                running = false
+                failClosed("Bluetooth microphone worker stopped: ${error.message}")
+            }
+        } finally {
+            // A timed-out worker from a previous generation must never clear a
+            // freshly started stream's running flag.
+            if (workerGeneration.get() == generation) running = false
         }
+    }
+
+    private fun isConfirmedDualSenseUsbMic(info: AudioDeviceInfo): Boolean {
+        if (info.type != AudioDeviceInfo.TYPE_USB_DEVICE &&
+            info.type != AudioDeviceInfo.TYPE_USB_HEADSET) return false
+        val product = info.productName?.toString()?.lowercase() ?: return false
+        return product.contains("dualsense") || product.contains("wireless controller")
     }
 
     private fun createRecorder(bufferSize: Int): AudioRecord? = try {
@@ -310,33 +383,46 @@ object DualSenseMicrophoneBridge {
         null
     }
 
-    private fun captureLoop(audioRecord: AudioRecord) {
+    private fun captureLoop(audioRecord: AudioRecord, generation: Long) {
         val frame = ShortArray(960)
         var firstPacket = true
         try {
-            while (!stopRequested.get()) {
+            while (!stopRequested.get() && workerGeneration.get() == generation) {
                 val read = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     audioRecord.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
                 } else {
                     @Suppress("DEPRECATION") audioRecord.read(frame, 0, frame.size)
                 }
-                if (read != frame.size) continue
-                if (!muted) {
-                    val result = DualSenseMicrophoneNative.encodeAndSend(frame)
-                    if (result == 0 && firstPacket) {
-                        firstPacket = false
-                        LimeLog.info("Client microphone first packet forwarded")
+                if (read != frame.size) {
+                    // READ_BLOCKING at 48 kHz normally fills the full 20 ms
+                    // frame. A negative/short result must not become a silent
+                    // busy loop or be mistaken for valid audio.
+                    if (!stopRequested.get() && workerGeneration.get() == generation) {
+                        failClosed("Microphone capture read failed: $read/${frame.size}")
+                    }
+                    break
+                }
+                synchronized(nativeLock) {
+                    if (!forwardingMuted() && workerGeneration.get() == generation) {
+                        val result = DualSenseMicrophoneNative.encodeAndSend(frame)
+                        if (result == 0 && firstPacket) {
+                            firstPacket = false
+                            LimeLog.info("Client microphone first packet forwarded")
+                        }
                     }
                 }
             }
         } catch (error: Throwable) {
-            LimeLog.warning("DualSense microphone capture stopped unexpectedly: ${error.message}")
+            if (workerGeneration.get() == generation) {
+                failClosed("Microphone capture stopped unexpectedly: ${error.message}")
+            }
         } finally {
-            running = false
+            if (workerGeneration.get() == generation) running = false
         }
     }
 
     @JvmStatic @Synchronized fun stop() {
+        workerGeneration.incrementAndGet()
         // Always disarm both Bluetooth routes regardless of the currently
         // selected source; a failed source switch must never leave one armed.
         DualSenseBridge.setBluetoothMicrophoneCapture(false)
@@ -351,8 +437,10 @@ object DualSenseMicrophoneBridge {
         captureThread = null
         try { recorder?.release() } catch (_: Throwable) { }
         recorder = null
+        captureRoute = CAPTURE_NONE
         running = false
-        DualSenseMicrophoneNative.stop()
+        hardwareMuted = false
+        synchronized(nativeLock) { DualSenseMicrophoneNative.stop() }
         DualSenseBridge.setMicrophoneMuted(muted)
         DirectDualSenseBt.setMicrophoneMuted(muted)
     }

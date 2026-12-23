@@ -29,4 +29,11 @@ public final class NativeFeedbackPolicy {
         automaticEnabled = true; reason = "Automatic: native PCM enabled"; return true;
     }
     public String reason() { return reason; }
+
+    /** Forget warm-up/hysteresis state when a new stream session starts. */
+    public void reset() {
+        healthySince = -1;
+        automaticEnabled = false;
+        reason = "Waiting for connection";
+    }
 }
