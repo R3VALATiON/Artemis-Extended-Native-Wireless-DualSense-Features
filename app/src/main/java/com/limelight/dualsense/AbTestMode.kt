@@ -9,7 +9,8 @@ import com.limelight.BuildConfig
  *
  * "native" force-disables the custom Artemis bridge and enables the app's
  * native DualSense/audio-haptics preferences. "bridge" force-enables the
- * custom bridge and disables the native DualSense emulation/audio path.
+ * custom bridge and disables the native audio/HD-haptics pipeline while
+ * preserving the DS5 controller identity request.
  * An ordinary build has an empty AB_MODE and keeps normal user preferences.
  */
 object AbTestMode {
@@ -31,7 +32,9 @@ object AbTestMode {
             editor.putBoolean("dualsense_bluetooth_haptics_experimental", true)
         } else {
             editor.putBoolean(BridgeFeatureFlags.CUSTOM_BRIDGE_ENABLED_KEY, true)
-            editor.putBoolean("native_dualsense_emulation", false)
+            // Keep the DS5 identity request so Apollo exposes a virtual
+            // DualSense; only the native audio/HD-haptics pipeline is off.
+            editor.putBoolean("native_dualsense_emulation", true)
             editor.putString("dualsense_audio_mode", "off")
             editor.putString("native_feedback_traffic", "off")
             editor.putBoolean("dualsense_bluetooth_haptics_experimental", false)
