@@ -13,6 +13,8 @@
     <string name="dualsense_audio_usb_headset">USB: headset jack + HD haptics</string>
     <string name="dualsense_audio_haptics_only">HD haptics only</string>
     <string name="dualsense_audio_off">Disabled</string>
+    <string name="title_dualsense_bluetooth_haptics_experimental">Experimental Bluetooth HID haptics</string>
+    <string name="summary_dualsense_bluetooth_haptics_experimental">Off by default. Enable only if you accept the risk: custom Bluetooth HID haptics are experimental, rely on unsupported Android interfaces, may not work on every device, and you are responsible for your controller and any damage. USB haptics and standard rumble are unaffected.</string>
     <string name="category_extended_controller">Extended Controller</string>
     <string name="title_dualsense_microphone_source">Client microphone passthrough (Apollo Extended)</string>
     <string name="summary_dualsense_microphone_source">Forwards the selected client microphone to Apollo Extended. The DualSense mute button always gates forwarding.</string>

@@ -12,6 +12,7 @@ import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.SystemClock
+import androidx.preference.PreferenceManager
 import com.limelight.LimeLog
 import com.limelight.binding.input.driver.DualSenseController
 import kotlin.math.PI
@@ -252,8 +253,12 @@ object DualSenseAudioBridge {
         // A wireless DualSense carries the original haptic waveform through its
         // native 3 kHz stereo Bluetooth audio reports. Do not derive rumble
         // amplitudes, envelopes, bass boosts, or any other synthetic feedback.
-        if (mode == "auto" || mode == "haptics_only" ||
-            (!DualSenseBridge.controllerConnected && DirectDualSenseBt.isConnected(appContext))) {
+        // Custom Bluetooth HID haptics are opt-in and experimental. USB
+        // haptics and standard rumble remain available without this switch.
+        val bluetoothHapticsOptIn = PreferenceManager.getDefaultSharedPreferences(appContext)
+            .getBoolean("dualsense_bluetooth_haptics_experimental", false)
+        if (bluetoothHapticsOptIn && (mode == "auto" || mode == "haptics_only" ||
+            (!DualSenseBridge.controllerConnected && DirectDualSenseBt.isConnected(appContext)))) {
             btNativeResampler.pushFourChannelPcm(volumeAdjustedPcm, frameCount,
                 includeSpeaker = mode != "haptics_only")
             val now = SystemClock.elapsedRealtime()
