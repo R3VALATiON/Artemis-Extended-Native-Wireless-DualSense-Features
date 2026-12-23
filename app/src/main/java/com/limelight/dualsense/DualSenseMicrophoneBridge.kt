@@ -64,6 +64,7 @@ object DualSenseMicrophoneBridge {
     @JvmStatic fun setMuted(value: Boolean): Boolean {
         if (muted == value) return muted
         muted = value
+        runCatching { DualSenseMicrophoneNative.resetBufferedAudio() }
         DualSenseWiredOutput.setMicrophoneMuted(value)
         DualSenseBridge.setMicrophoneMuted(value)
         DirectDualSenseBt.setMicrophoneMuted(value)

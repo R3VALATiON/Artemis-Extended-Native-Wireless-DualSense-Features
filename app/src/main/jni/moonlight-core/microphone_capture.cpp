@@ -108,6 +108,20 @@ Java_com_limelight_dualsense_DualSenseMicrophoneNative_stop(JNIEnv*, jclass) {
     sequence = 0;
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_limelight_dualsense_DualSenseMicrophoneNative_resetBufferedAudio(JNIEnv*, jclass) {
+    std::lock_guard lock {encoder_mutex};
+    // Drop a staged 10 ms Bluetooth half-frame and reset codec history so
+    // audio from before a mute/source boundary cannot cross into a later packet.
+    bluetooth_pcm_samples = 0;
+    if (encoder != nullptr) {
+        opus_encoder_ctl(encoder, OPUS_RESET_STATE);
+    }
+    if (bluetooth_decoder != nullptr) {
+        opus_decoder_ctl(bluetooth_decoder, OPUS_RESET_STATE);
+    }
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_limelight_dualsense_DualSenseMicrophoneNative_encodeAndSend(
         JNIEnv* env, jclass, jshortArray samples) {

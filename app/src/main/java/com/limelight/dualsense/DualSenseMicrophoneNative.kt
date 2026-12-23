@@ -5,6 +5,7 @@ object DualSenseMicrophoneNative {
     @JvmStatic external fun start(): Boolean
     @JvmStatic external fun startBluetooth(): Boolean
     @JvmStatic external fun stop()
+    @JvmStatic external fun resetBufferedAudio()
     @JvmStatic external fun encodeAndSend(samples: ShortArray): Int
     @JvmStatic external fun decodeBluetoothAndSend(opus: ByteArray): Int
     @JvmStatic external fun forwardBluetoothOpus(opus: ByteArray): Int
