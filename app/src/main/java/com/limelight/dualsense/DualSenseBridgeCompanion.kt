@@ -1,0 +1,250 @@
+package com.limelight.dualsense
+
+import android.content.Context
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import com.limelight.LimeLog
+import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * Android transport for the DS5_Bridge companion protocol (SundayMoments/DS5_Bridge,
+ * derived from awalol/DS5Dongle). Uses the vendor-specific interface and its bulk
+ * OUT pipe exactly like companion/native/AudioHelper/WinUsbBridgeTransport.cs and
+ * host_bridge.cpp. Protocol constants and frame format are documented in
+ * companion/src/shared/protocol.ts and companion/native/AudioHelper/Program.cs.
+ */
+object DualSenseBridgeCompanion {
+    private const val REPORT_LENGTH = 64
+    private const val REPORT_STATUS = 0x01
+    private const val REPORT_COMMAND = 0x02
+    private const val REPORT_ACK = 0x03
+    private const val REPORT_AUDIO_STREAM = 0x07
+    private const val AUDIO_FAST_FRAGMENT = 0x08
+    private const val AUDIO_COMPACT_BYTES = 264
+    private const val AUDIO_FRAGMENT_PAYLOAD = 57
+    private const val AUDIO_FRAME_RATE = 3000f
+    private const val FRAME_NANOS = 10_666_667L
+    private const val VENDOR_GET_REPORT = 0x31
+    private const val VENDOR_SET_REPORT = 0x32
+    private const val CMD_SET_HAPTICS_GAIN = 0x01
+
+    private val commandSequence = AtomicInteger(1)
+    private val running = AtomicBoolean(false)
+    private val executor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "DualSenseBridgeCompanion").apply { isDaemon = true }
+    }
+    @Volatile private var lastResult = "Companion bridge transport not tested yet"
+    @Volatile private var lastStatus = ""
+    @Volatile private var framesWritten = 0L
+
+    private data class Bridge(val device: UsbDevice, val intf: UsbInterface, val out: UsbEndpoint)
+
+    @JvmStatic fun isRunning(): Boolean = running.get()
+    @JvmStatic fun getLastResult(): String = lastResult
+
+    @JvmStatic fun getDiagnostics(): String =
+        "Companion transport: ${if (running.get()) "running" else "idle"}; audio frames written=$framesWritten\n" +
+            "Last companion result: $lastResult" +
+            (if (lastStatus.isNotEmpty()) "\nCompanion status: $lastStatus" else "")
+
+    /** Starts a 2.2 s full-band stereo sine test using the bridge's audio-haptics path. */
+    @JvmStatic fun startFullBandHapticTest(context: Context): Boolean {
+        if (!running.compareAndSet(false, true)) return false
+        lastResult = "Starting companion full-band haptics test..."
+        val appContext = context.applicationContext
+        executor.execute {
+            try {
+                lastResult = runHapticTest(appContext, 2200L)
+            } catch (e: Throwable) {
+                lastResult = "Companion test failed: ${e.javaClass.simpleName}: ${e.message}"
+                LimeLog.warning(lastResult)
+            } finally {
+                running.set(false)
+            }
+        }
+        return true
+    }
+
+    private fun findBridge(context: Context): Pair<UsbManager, Bridge>? {
+        val manager = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return null
+        for (device in manager.deviceList.values) {
+            if (!DualSenseWiredOutput.isDirectDualSense(device.vendorId, device.productId)) continue
+            for (index in 0 until device.interfaceCount) {
+                val intf = device.getInterface(index)
+                if (intf.interfaceClass != UsbConstants.USB_CLASS_VENDOR_SPEC) continue
+                for (endpointIndex in 0 until intf.endpointCount) {
+                    val out = intf.getEndpoint(endpointIndex)
+                    if (out.type == UsbConstants.USB_ENDPOINT_XFER_BULK &&
+                        out.direction == UsbConstants.USB_DIR_OUT) {
+                        return manager to Bridge(device, intf, out)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun getReport(connection: UsbDeviceConnection, intf: UsbInterface, reportId: Int): ByteArray {
+        val buffer = ByteArray(REPORT_LENGTH)
+        val received = connection.controlTransfer(0xC1, VENDOR_GET_REPORT, reportId, intf.id,
+            buffer, buffer.size, 400)
+        if (received < REPORT_LENGTH) {
+            throw IOException(String.format("companion GET_REPORT 0x%02x returned %d", reportId, received))
+        }
+        if ((buffer[0].toInt() and 0xff) != reportId) {
+            throw IOException(String.format("companion GET_REPORT expected 0x%02x, got 0x%02x",
+                reportId, buffer[0].toInt() and 0xff))
+        }
+        return buffer
+    }
+
+    private fun setReport(connection: UsbDeviceConnection, intf: UsbInterface, report: ByteArray) {
+        if (report.size != REPORT_LENGTH) throw IOException("Companion report must be 64 bytes")
+        val sent = connection.controlTransfer(0x41, VENDOR_SET_REPORT, report[0].toInt() and 0xff,
+            intf.id, report, report.size, 400)
+        if (sent < 0) throw IOException("companion SET_REPORT 0x02 failed: $sent")
+    }
+
+    private fun parseStatus(status: ByteArray): String {
+        if ((status[0].toInt() and 0xff) != REPORT_STATUS) throw IOException("Unexpected status report")
+        val major = status[5].toInt() and 0xff
+        val minor = status[6].toInt() and 0xff
+        val fwMajor = status[25].toInt() and 0xff
+        val fwMinor = status[26].toInt() and 0xff
+        val fwPatch = status[27].toInt() and 0xff
+        val flags = status[20].toInt() and 0xff
+        val gain = (status[13].toInt() and 0xff) or ((status[14].toInt() and 0xff) shl 8)
+        return "protocol=$major.$minor firmware=$fwMajor.$fwMinor.$fwPatch " +
+            "controllerConnected=${status[7].toInt() == 1} hapticsReady=${status[12].toInt() == 1} " +
+            "hapticsGain=$gain% audioRecent=${status[11].toInt() == 1} " +
+            "testBusy=${(flags and 0x01) != 0}"
+    }
+
+    private fun waitForAck(connection: UsbDeviceConnection, intf: UsbInterface,
+                           commandId: Int, sequence: Int): ByteArray {
+        repeat(25) {
+            Thread.sleep(8L)
+            val ack = getReport(connection, intf, REPORT_ACK)
+            val ackCommand = ack[7].toInt() and 0xff
+            val ackSequence = ack[8].toInt() and 0xff
+            if (ackCommand == commandId && ackSequence == sequence) {
+                val result = ack[9].toInt() and 0xff
+                if (result != 0) throw IOException("companion command 0x%02x rejected with ACK 0x%02x"
+                    .format(commandId, result))
+                return ack
+            }
+        }
+        throw IOException("No companion ACK for command 0x%02x".format(commandId))
+    }
+
+    private fun sendGainCommand(connection: UsbDeviceConnection, intf: UsbInterface,
+                               status: ByteArray, gainPercent: Int) {
+        val sequence = commandSequence.getAndIncrement() and 0xff
+        val report = ByteArray(REPORT_LENGTH)
+        report[0] = REPORT_COMMAND.toByte()
+        report[1] = 'D'.code.toByte()
+        report[2] = 'S'.code.toByte()
+        report[3] = '5'.code.toByte()
+        report[4] = 'B'.code.toByte()
+        // Use the protocol version reported by this firmware; newer command
+        // builders advertise minor 25, which older bridges reject as bad version.
+        report[5] = status[5]
+        report[6] = status[6]
+        report[7] = CMD_SET_HAPTICS_GAIN.toByte()
+        report[8] = sequence.toByte()
+        report[9] = (gainPercent and 0xff).toByte()
+        report[10] = ((gainPercent shr 8) and 0xff).toByte()
+        setReport(connection, intf, report)
+        waitForAck(connection, intf, CMD_SET_HAPTICS_GAIN, sequence)
+    }
+
+    private fun writeHapticFrame(connection: UsbDeviceConnection, bridge: Bridge, sequence: Int,
+                                 hapticEnvelope: ByteArray) {
+        val compact = ByteArray(AUDIO_COMPACT_BYTES)
+        System.arraycopy(hapticEnvelope, 0, compact, 0, min(hapticEnvelope.size, 64))
+        val fragments = (AUDIO_COMPACT_BYTES + AUDIO_FRAGMENT_PAYLOAD - 1) / AUDIO_FRAGMENT_PAYLOAD
+        for (fragment in 0 until fragments) {
+            val report = ByteArray(REPORT_LENGTH)
+            report[0] = REPORT_AUDIO_STREAM.toByte()
+            report[1] = AUDIO_FAST_FRAGMENT.toByte()
+            report[2] = (sequence and 0xff).toByte()
+            report[3] = ((sequence shr 8) and 0xff).toByte()
+            report[4] = fragment.toByte()
+            report[5] = fragments.toByte()
+            val offset = fragment * AUDIO_FRAGMENT_PAYLOAD
+            val length = min(AUDIO_FRAGMENT_PAYLOAD, AUDIO_COMPACT_BYTES - offset)
+            report[6] = length.toByte()
+            System.arraycopy(compact, offset, report, 7, length)
+            val sent = connection.bulkTransfer(bridge.out, report, report.size, 45)
+            if (sent != report.size) {
+                throw IOException("companion bulk OUT fragment $fragment returned $sent/${report.size}")
+            }
+        }
+        framesWritten++
+    }
+
+    private fun runHapticTest(context: Context, durationMs: Long): String {
+        val found = findBridge(context) ?: throw IOException("No DS5_Bridge companion vendor interface found")
+        val manager = found.first
+        val bridge = found.second
+        if (!manager.hasPermission(bridge.device)) throw IOException("USB permission not granted")
+        val connection = manager.openDevice(bridge.device) ?: throw IOException("Could not open USB device")
+        var claimed = false
+        try {
+            claimed = connection.claimInterface(bridge.intf, true)
+            if (!claimed) throw IOException("Could not claim companion interface ${bridge.intf.id}")
+            val beforeReport = getReport(connection, bridge.intf, REPORT_STATUS)
+            val before = parseStatus(beforeReport)
+            lastStatus = before
+            if (!before.contains("controllerConnected=true")) {
+                throw IOException("Bridge reports controller not connected ($before)")
+            }
+            if (!before.contains("hapticsReady=true")) {
+                throw IOException("Bridge reports haptics not ready ($before)")
+            }
+            sendGainCommand(connection, bridge.intf, beforeReport, 100)
+            val start = System.nanoTime()
+            var nextDeadline = start
+            val frameCount = ((durationMs * 1_000_000L) / FRAME_NANOS).toInt().coerceAtLeast(1)
+            var phase = 0.0
+            var sequence = 0
+            val envelope = ByteArray(64)
+            for (frame in 0 until frameCount) {
+                for (sample in 0 until 32) {
+                    val value = (sin(phase) * 108.0).toInt().toByte()
+                    envelope[sample * 2] = value
+                    envelope[sample * 2 + 1] = value
+                    phase += 2.0 * PI * 180.0 / AUDIO_FRAME_RATE
+                    if (phase > 2.0 * PI) phase -= 2.0 * PI
+                }
+                writeHapticFrame(connection, bridge, sequence++, envelope)
+                nextDeadline += FRAME_NANOS
+                val remainingMs = (nextDeadline - System.nanoTime()) / 1_000_000L
+                if (remainingMs > 1L) Thread.sleep(remainingMs)
+            }
+            // Two zero frames flush the firmware's two-frame haptic batch.
+            repeat(4) { writeHapticFrame(connection, bridge, sequence++, ByteArray(64)) }
+            Thread.sleep(30L)
+            val after = parseStatus(getReport(connection, bridge.intf, REPORT_STATUS))
+            lastStatus = after
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+            return "Companion full-band haptics OK: wrote $frameCount frames + 4 zero frames " +
+                "in ${elapsedMs}ms (180 Hz stereo envelope, gain 100%). After: $after"
+        } finally {
+            if (claimed) {
+                try { connection.releaseInterface(bridge.intf) } catch (_: Throwable) { }
+            }
+            connection.close()
+        }
+    }
+}

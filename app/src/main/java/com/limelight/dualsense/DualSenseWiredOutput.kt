@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.SystemClock
@@ -39,6 +41,7 @@ object DualSenseWiredOutput {
     // Set from the controller's product ID and 0x20 feature report at start().
     // Unknown/newer firmware is handled conservatively by the caller.
     @Volatile private var improvedRumble = false
+    private var firmwareCheckedKey = ""
     // This is deliberately separate from host feedback. The DualSense mute
     // button gates client-to-host forwarding, so its LED must remain stable
     // even while the host updates player LEDs, triggers, or lightbar state.
@@ -322,7 +325,7 @@ object DualSenseWiredOutput {
     }
 
     private fun send(config: DualSenseOutputConfig) {
-        val report = buildReport(config)
+        var report = buildReport(config)
         if (DualSenseController.sendActiveReport(report)) {
             // PS5CTBRO keeps the native 3/4 music-rumble path alive with a
             // separate wake report after every merged HID output. LED, trigger,
@@ -363,6 +366,16 @@ object DualSenseWiredOutput {
                 LimeLog.warning("DualSense wired HID output failed: could not claim HID interface")
                 noteOutput(false, "could not claim HID interface ${hid.id}", true)
                 return
+            }
+            val deviceKey = "${device.deviceId}:${device.deviceName}"
+            if (deviceKey != firmwareCheckedKey) {
+                val version = readUpdateVersion(connection, hid)
+                setControllerUpdateVersion(device.productId, version)
+                firmwareCheckedKey = deviceKey
+                recordDiagnosticEvent(String.format(Locale.US,
+                    "Firmware feature version 0x%04x -> classic rumble %s",
+                    version, if (improvedRumble) "v2" else "v1"))
+                report = buildReport(config)
             }
             // SET_REPORT carries the report ID in wValue; its data stage contains
             // only the report body. DS5_Bridge's tud_hid_set_report_cb (src/main.cpp,
@@ -436,5 +449,21 @@ object DualSenseWiredOutput {
 
     private fun requestPermission(device: UsbDevice) {
         requestUsbPermissionIfNeeded()
+    }
+
+    private fun readUpdateVersion(connection: UsbDeviceConnection, hid: UsbInterface): Int {
+        try {
+            val data = ByteArray(64)
+            val requestType = UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_CLASS or 0x01
+            val received = connection.controlTransfer(requestType, 0x01, (0x03 shl 8) or 0x20,
+                hid.id, data, data.size, 500)
+            if (received >= 46) {
+                return (data[44].toInt() and 0xff) or ((data[45].toInt() and 0xff) shl 8)
+            }
+            recordDiagnosticEvent("Feature version read returned $received bytes; using updated default")
+        } catch (e: Throwable) {
+            recordDiagnosticEvent("Feature version read failed: ${e.message}; using updated default")
+        }
+        return 0
     }
 }

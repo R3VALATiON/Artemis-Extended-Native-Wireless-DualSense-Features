@@ -33,6 +33,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.example.usbbtonandroid.DualSenseInput;
 import com.example.usbbtonandroid.hci.HciUsbController;
 import com.limelight.dualsense.DualSenseBridge;
+import com.limelight.dualsense.DualSenseBridgeCompanion;
 import com.limelight.dualsense.DualSenseAudioBridge;
 import com.limelight.dualsense.DualSenseBluetoothMicrophoneTest;
 import com.limelight.dualsense.DualSenseWiredOutput;
@@ -58,6 +59,8 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private LinearLayout toolsPanel;
     private LinearLayout microphoneTestPanel;
     private LinearLayout wiredDiagnosticsPanel;
+    private TextView wiredStatusTitle;
+    private TextView wiredBatteryView;
     private TextView usbBridgeStatus;
     private Button usbBridgePermissionButton;
     private Button usbBridgeRumbleButton;
@@ -150,14 +153,29 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         usbBridge.addView(panelHeaderWithDiagnostics("DualSense wired USB controllers",
                 "Direct USB controllers and DS5_Bridge / DS5Dongle-style adapters", usbBridge,
                 v -> toggleWiredDiagnostics()));
+        LinearLayout wiredStateRow = horizontal();
+        wiredStateRow.setGravity(Gravity.CENTER_VERTICAL);
+        wiredStateRow.setPadding(0, dp(8), 0, dp(2));
+        TextView wiredControllerIcon = text("🎮", 30, Color.WHITE);
+        wiredControllerIcon.setGravity(Gravity.CENTER);
+        wiredStateRow.addView(wiredControllerIcon, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        LinearLayout wiredStateTexts = vertical();
+        wiredStatusTitle = text("No wired DualSense connected", 18, Color.WHITE);
+        wiredStatusTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        usbBridgeStatus = text("", 13, TEXT_SECONDARY);
+        usbBridgeStatus.setPadding(0, dp(3), 0, 0);
+        wiredStateTexts.addView(wiredStatusTitle);
+        wiredStateTexts.addView(usbBridgeStatus);
+        wiredStateRow.addView(wiredStateTexts, weighted());
+        wiredBatteryView = pill("--%");
+        wiredBatteryView.setVisibility(View.GONE);
+        wiredStateRow.addView(wiredBatteryView);
+        usbBridge.addView(wiredStateRow);
         TextView usbBridgeHint = text(
-                "Wired DualSense controllers and bridge adapters that present themselves as a standard wired DualSense-compatible USB device are handled here through Artemis's direct USB controller path. DS5_Bridge and DS5Dongle-style adapters pair with the controller themselves; they do not need a Bluetooth HCI dongle or HCI profile.",
-                13, TEXT_SECONDARY);
-        usbBridgeHint.setPadding(0, dp(6), 0, dp(4));
+                "Wired controllers and DS5_Bridge/DS5Dongle-style adapters use Artemis's direct USB path. They do not need a Bluetooth HCI dongle or HCI profile.",
+                12, TEXT_SECONDARY);
+        usbBridgeHint.setPadding(0, dp(2), 0, dp(4));
         usbBridge.addView(usbBridgeHint);
-        usbBridgeStatus = text("", 13, Color.WHITE);
-        usbBridgeStatus.setPadding(0, dp(4), 0, dp(4));
-        usbBridge.addView(usbBridgeStatus);
         LinearLayout usbBridgeActions = horizontal();
         usbBridgeActions.addView(actionButton("Refresh", false, view -> refresh()), weightedWithMargin());
         usbBridgePermissionButton = actionButton("Request USB access", false, view -> {
@@ -169,6 +187,14 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 view -> testWiredRumble());
         usbBridgeActions.addView(usbBridgeRumbleButton, weightedWithMargin());
         usbBridge.addView(usbBridgeActions);
+        LinearLayout wiredMotorTests = horizontal();
+        wiredMotorTests.addView(actionButton("Left motor only", false,
+                view -> testWiredMotor(true)), weightedWithMargin());
+        wiredMotorTests.addView(actionButton("Right motor only", false,
+                view -> testWiredMotor(false)), weightedWithMargin());
+        usbBridge.addView(wiredMotorTests, match(dp(2)));
+        usbBridge.addView(actionButton("Test full-band companion haptics", false,
+                view -> startCompanionHapticsTest()), match(dp(2)));
         wiredInputTestButton = actionButton("Start controller input test", false, view -> {
             wiredInputTestActive = !wiredInputTestActive;
             wiredInputTestButton.setText(wiredInputTestActive ?
@@ -433,51 +459,25 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         refreshMicrophoneTest();
         refreshUsbBridgeCard();
         refreshWiredDiagnostics();
-        if (DualSenseController.hasActiveController()) {
-            long age = DualSenseController.getActiveInputAgeMs();
-            int percent = DualSenseController.getActiveBatteryPercent();
-            statusTitle.setText("DualSense connected via USB");
-            statusTitle.setTextColor(CONNECTED);
-            statusDetails.setText("Raw HID active · " +
-                    (DualSenseController.getActiveHeadphonesConnected() ?
-                            "headset jack" : "controller speaker") +
-                    " · input age " + Math.max(0, age) + " ms\n" +
-                    "Adapter profile: " + DualSenseBridge.activeHciProfileName());
-            if (percent >= 0) {
-                batteryView.setVisibility(View.VISIBLE);
-                batteryView.setText(percent + "%");
-            } else {
-                batteryView.setVisibility(View.GONE);
-            }
-            inputView.setText("Transport: direct wired USB\nInput packets: " +
-                    DualSenseController.getActiveInputPacketCount() +
-                    "\nHID age: " + Math.max(0, age) + " ms" +
-                    "\nRead errors: " + DualSenseController.getActiveInputReadErrors() +
-                    "\nAudio/HD haptics: " + DualSenseAudioBridge.diagnostics());
-        }
         boolean connected = DualSenseBridge.getControllerConnected();
         DualSenseInput input = DualSenseBridge.getLatestInput();
-        if (!DualSenseController.hasActiveController()) {
-            statusTitle.setText(connected ? R.string.dualsense_bridge_connected :
-                    R.string.dualsense_bridge_not_connected);
-            statusTitle.setTextColor(connected ? CONNECTED : Color.WHITE);
-            statusDetails.setText(DualSenseBridge.getStatus() + "\nAdapter profile: " +
-                    DualSenseBridge.activeHciProfileName());
-            if (connected && input.getBatteryPercent() >= 0) {
-                batteryView.setVisibility(View.VISIBLE);
-                batteryView.setText(input.getBatteryPercent() + "%  " + input.getBatteryStatus());
-            }
-            else {
-                batteryView.setVisibility(View.GONE);
-            }
-
-            inputView.setText("Input packets: " + DualSenseBridge.getInputPacketCount() +
-                "\nSticks: " + input.getLeftX() + ", " + input.getLeftY() + "  |  " +
-                input.getRightX() + ", " + input.getRightY() +
-                "\nTriggers: " + input.getLeftTrigger() + " / " + input.getRightTrigger() +
-                "\nButtons: " + input.getPressed() +
-                "\nAudio/HD haptics: " + DualSenseAudioBridge.diagnostics());
+        statusTitle.setText(connected ? R.string.dualsense_bridge_connected :
+                R.string.dualsense_bridge_not_connected);
+        statusTitle.setTextColor(connected ? CONNECTED : Color.WHITE);
+        statusDetails.setText(DualSenseBridge.getStatus() + "\nAdapter profile: " +
+                DualSenseBridge.activeHciProfileName());
+        if (connected && input.getBatteryPercent() >= 0) {
+            batteryView.setVisibility(View.VISIBLE);
+            batteryView.setText(input.getBatteryPercent() + "%  " + input.getBatteryStatus());
+        } else {
+            batteryView.setVisibility(View.GONE);
         }
+        inputView.setText("Input packets: " + DualSenseBridge.getInputPacketCount() +
+            "\nSticks: " + input.getLeftX() + ", " + input.getLeftY() + "  |  " +
+            input.getRightX() + ", " + input.getRightY() +
+            "\nTriggers: " + input.getLeftTrigger() + " / " + input.getRightTrigger() +
+            "\nButtons: " + input.getPressed() +
+            "\nAudio/HD haptics: " + DualSenseAudioBridge.diagnostics());
         List<HciUsbController.HciDevice> devices = DualSenseBridge.getDevices();
         StringBuilder signature = new StringBuilder();
         signature.append("connected=").append(connected).append(';');
@@ -673,6 +673,29 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         mainHandler.postDelayed(this::refresh, 650);
     }
 
+    private void testWiredMotor(boolean left) {
+        short level = (short) (250 << 8);
+        if (left) {
+            DualSenseWiredOutput.sendRumble(level, (short) 0);
+        } else {
+            DualSenseWiredOutput.sendRumble((short) 0, level);
+        }
+        mainHandler.postDelayed(() -> DualSenseWiredOutput.sendRumble((short) 0, (short) 0), 650);
+        mainHandler.postDelayed(this::refresh, 800);
+    }
+
+    private void startCompanionHapticsTest() {
+        if (DualSenseBridgeCompanion.startFullBandHapticTest(getApplicationContext())) {
+            wiredInputStatus.setText("Companion full-band haptics: streaming 2.2 s stereo test...");
+            mainHandler.postDelayed(() -> {
+                wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
+                refresh();
+            }, 2800);
+        } else {
+            wiredInputStatus.setText("Companion full-band haptics test is already running...");
+        }
+    }
+
     private List<UsbDevice> findWiredUsbBridges() {
         UsbManager manager = (UsbManager) getSystemService(Context.USB_SERVICE);
         List<UsbDevice> result = new ArrayList<>();
@@ -751,6 +774,8 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         }
         out.append("Owner: ").append(canClaimWiredByPid(bridges)).append('\n');
         out.append("Audio/HD haptics: ").append(DualSenseAudioBridge.diagnostics()).append('\n');
+        out.append("\n== Companion bridge transport ==\n")
+                .append(DualSenseBridgeCompanion.getDiagnostics()).append('\n');
         out.append("\n== Recent wired USB events ==\n")
                 .append(DualSenseWiredOutput.getEventLog()).append('\n');
         wiredDiagnosticsView.setText(out.toString());
@@ -772,7 +797,13 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             signature.append(device.getDeviceName()).append('|')
                     .append(manager != null && manager.hasPermission(device)).append(';');
         }
-        signature.append("active=").append(DualSenseController.hasActiveController());
+        boolean active = DualSenseController.hasActiveController();
+        signature.append("active=").append(active);
+        if (active) {
+            signature.append("|packets=").append(DualSenseController.getActiveInputPacketCount())
+                    .append("|errors=").append(DualSenseController.getActiveInputReadErrors())
+                    .append("|battery=").append(DualSenseController.getActiveBatteryPercent());
+        }
         if (signature.toString().equals(lastUsbBridgeSignature)) return;
         lastUsbBridgeSignature = signature.toString();
         if (bridges.isEmpty()) {
@@ -790,9 +821,10 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             DualSenseWiredOutput.recordDiagnosticEvent(event.toString());
         }
         if (bridges.isEmpty()) {
-            usbBridgeStatus.setText("No wired DualSense USB controller detected.\n" +
-                    "Connect the controller or a DS5_Bridge/DS5Dongle-style adapter directly as a USB host device. " +
-                    "A USB Bluetooth HCI dongle is handled by the Bluetooth HCI section below.");
+            wiredStatusTitle.setText("No wired DualSense connected");
+            wiredStatusTitle.setTextColor(Color.WHITE);
+            usbBridgeStatus.setText("No matching USB controller enumerated\nDirect wired USB path ready");
+            wiredBatteryView.setVisibility(View.GONE);
             usbBridgePermissionButton.setEnabled(false);
             usbBridgeRumbleButton.setEnabled(false);
             return;
@@ -802,17 +834,37 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         for (UsbDevice device : bridges) {
             boolean permitted = manager != null && manager.hasPermission(device);
             if (!permitted) missingPermission = true;
-            details.append("Detected: ")
-                    .append(device.getProductName() != null ? device.getProductName() : "DualSense-compatible USB adapter")
+            if (details.length() > 0) details.append('\n');
+            details.append(device.getProductName() != null ? device.getProductName() : "DualSense-compatible USB adapter")
                     .append(" · ").append(String.format(Locale.US, "%04x:%04x",
                             device.getVendorId(), device.getProductId()))
-                    .append('\n').append(permitted ? "USB access granted" : "USB access not granted yet")
+                    .append('\n').append(permitted ? "USB access granted" : "USB permission needed")
                     .append(" · ").append(device.getInterfaceCount()).append(" interfaces");
         }
-        if (DualSenseController.hasActiveController()) {
-            details.append("\nRaw HID active — wired DualSense path is in use.");
+        if (active) {
+            wiredStatusTitle.setText("DualSense connected via USB");
+            wiredStatusTitle.setTextColor(CONNECTED);
+            details.append("\nRaw HID active · input age ")
+                    .append(Math.max(0, DualSenseController.getActiveInputAgeMs()))
+                    .append(" ms · packets ").append(DualSenseController.getActiveInputPacketCount())
+                    .append(" · errors ").append(DualSenseController.getActiveInputReadErrors());
+            int percent = DualSenseController.getActiveBatteryPercent();
+            if (percent >= 0) {
+                wiredBatteryView.setVisibility(View.VISIBLE);
+                wiredBatteryView.setText(percent + "%");
+            } else {
+                wiredBatteryView.setVisibility(View.GONE);
+            }
+        } else if (missingPermission) {
+            wiredStatusTitle.setText("DualSense detected via USB");
+            wiredStatusTitle.setTextColor(Color.WHITE);
+            details.append("\nRequest USB access to enable wired controls");
+            wiredBatteryView.setVisibility(View.GONE);
         } else {
-            details.append("\nAndroid input is available. Start a stream to let Artemis claim the raw USB controller.");
+            wiredStatusTitle.setText("DualSense wired USB connected");
+            wiredStatusTitle.setTextColor(CONNECTED);
+            details.append("\nAndroid input ready · raw HID starts when a stream claims it");
+            wiredBatteryView.setVisibility(View.GONE);
         }
         usbBridgeStatus.setText(details.toString());
         usbBridgePermissionButton.setEnabled(missingPermission);
