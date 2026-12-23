@@ -10,6 +10,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import com.example.usbbtonandroid.DualSenseOutputConfig
+import com.example.usbbtonandroid.DualSenseRumbleProtocol
 import com.limelight.LimeLog
 import com.limelight.binding.input.driver.DualSenseController
 import java.util.concurrent.Executors
@@ -30,6 +31,9 @@ object DualSenseWiredOutput {
     private var initialized = false
     @Volatile private var permissionRequestPending = false
     private var headphonesConnected = false
+    // Set from the controller's product ID and 0x20 feature report at start().
+    // Unknown/newer firmware is handled conservatively by the caller.
+    @Volatile private var improvedRumble = false
     // This is deliberately separate from host feedback. The DualSense mute
     // button gates client-to-host forwarding, so its LED must remain stable
     // even while the host updates player LEDs, triggers, or lightbar state.
@@ -93,6 +97,11 @@ object DualSenseWiredOutput {
     @JvmStatic fun sendRumble(lowFrequency: Short, highFrequency: Short): Boolean = update {
         it.copy(leftRumble = (lowFrequency.toInt() ushr 8) and 0xff,
             rightRumble = (highFrequency.toInt() ushr 8) and 0xff)
+    }
+
+    /** Called by the raw USB driver once the controller's feature report was read. */
+    @JvmStatic fun setControllerUpdateVersion(productId: Int, updateVersion: Int) {
+        improvedRumble = DualSenseRumbleProtocol.supportsImprovedRumble(productId, updateVersion)
     }
 
     @JvmStatic fun sendLed(red: Byte, green: Byte, blue: Byte): Boolean = update {
@@ -271,7 +280,8 @@ object DualSenseWiredOutput {
         // compatible motors while a traditional rumble command is non-zero.
         // A zero-motor update restores the pure native HD haptics selection.
         val compatibleRumbleActive = config.leftRumble != 0 || config.rightRumble != 0
-        report[1] = (if (compatibleRumbleActive) 0xff else 0xfe).toByte()
+        report[1] = DualSenseRumbleProtocol.validFlag0(
+            0xFC, compatibleRumbleActive, improvedRumble).toByte()
         report[2] = 0x15
         report[3] = config.rightRumble.coerceIn(0, 255).toByte()
         report[4] = config.leftRumble.coerceIn(0, 255).toByte()
@@ -283,7 +293,8 @@ object DualSenseWiredOutput {
         report[9] = if (synchronized(stateLock) { microphoneMuted }) 1 else 0
         writeTrigger(report, 11, config.rightTriggerEffect)
         writeTrigger(report, 22, config.leftTriggerEffect)
-        report[39] = 0x03
+        report[39] = DualSenseRumbleProtocol.validFlag2(
+            0x03, compatibleRumbleActive, improvedRumble).toByte()
         report[42] = 0x02
         report[43] = 0
         report[44] = ((config.playerLeds and 0x1f) or 0x20).toByte()

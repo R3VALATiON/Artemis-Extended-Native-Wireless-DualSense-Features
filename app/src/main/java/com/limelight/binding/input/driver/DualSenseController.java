@@ -117,6 +117,7 @@ public final class DualSenseController extends AbstractController {
     @Override public boolean start() {
         if (hidInterface == null || inputEndpoint == null || outputEndpoint == null ||
                 !connection.claimInterface(hidInterface, true)) return false;
+        DualSenseWiredOutput.setControllerUpdateVersion(device.getProductId(), readUpdateVersion());
         activeController = this;
         running.set(true);
         inputThread = new Thread(this::readLoop, "DualSenseUsbInput");
@@ -129,6 +130,26 @@ public final class DualSenseController extends AbstractController {
             Game.instance.refreshDualSenseMicrophoneCapture();
         }
         return true;
+    }
+
+    /**
+     * DualSense feature report 0x20 carries the update/feature version at bytes
+     * 44-45. 0 means the controller did not provide it; the shared protocol
+     * helper treats that as updated, matching SDL's Edge/Bluetooth fix.
+     */
+    private int readUpdateVersion() {
+        try {
+            byte[] data = new byte[64];
+            int requestType = UsbConstants.USB_DIR_IN | UsbConstants.USB_TYPE_CLASS | 0x01; // USB_RECIP_INTERFACE
+            int received = connection.controlTransfer(requestType, 0x01, (0x03 << 8) | 0x20,
+                    hidInterface.getId(), data, data.length, 500);
+            if (received >= 46) {
+                return (data[44] & 0xff) | ((data[45] & 0xff) << 8);
+            }
+        } catch (Throwable t) {
+            LimeLog.warning("DualSense USB update-version read failed: " + t.getMessage());
+        }
+        return 0;
     }
 
     private void readLoop() {

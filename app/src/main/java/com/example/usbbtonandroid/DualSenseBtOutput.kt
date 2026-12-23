@@ -18,20 +18,22 @@ enum class TriggerMode { OFF, RESISTANCE, VIBRATION }
 object DualSenseBtOutputBuilder {
     fun build(config: DualSenseOutputConfig, sequence: Int,
               nativeBluetoothAudio: Boolean = false,
-              headsetRoute: Boolean = false): ByteArray {
+              headsetRoute: Boolean = false,
+              improvedRumble: Boolean = true): ByteArray {
         val report = ByteArray(78)
         report[0] = 0x31
         report[1] = ((sequence and 0x0F) shl 4).toByte()
         report[2] = 0x10
         val compatibleRumbleActive = config.leftRumble != 0 || config.rightRumble != 0
         // Native Bluetooth audio normally owns the haptics path. If the host
-        // sends ordinary rumble, temporarily select compatible vibration too;
-        // the next zero-motor report automatically returns to native HD haptics.
-        report[3] = if (nativeBluetoothAudio) {
-            (if (compatibleRumbleActive) 0xFF else 0xFC).toByte()
-        } else {
-            0x0F
-        }
+        // sends ordinary rumble, temporarily select classic rumble; the next
+        // zero-motor report clears both mode bits and restores native haptics.
+        // Improved (firmware-v2) rumble uses valid_flag2 bit 2 instead of the
+        // old valid_flag0 bit 0. Bluetooth does not expose a reliable firmware
+        // version here, so callers default to the updated-firmware path.
+        val baseFlag0 = if (nativeBluetoothAudio) 0xFC else 0x0C
+        report[3] = DualSenseRumbleProtocol.validFlag0(
+            baseFlag0, compatibleRumbleActive, improvedRumble).toByte()
         report[4] = if (nativeBluetoothAudio) 0xD5.toByte() else 0x15
         report[5] = config.rightRumble.coerceIn(0, 255).toByte()
         report[6] = config.leftRumble.coerceIn(0, 255).toByte()
@@ -53,7 +55,8 @@ object DualSenseBtOutputBuilder {
             config.rightTriggerEffect)
         writeTrigger(report, 24, config.leftTriggerMode, config.triggerStrength,
             config.leftTriggerEffect)
-        report[41] = 0x03
+        report[41] = DualSenseRumbleProtocol.validFlag2(
+            0x03, compatibleRumbleActive, improvedRumble).toByte()
         report[44] = 0x02
         report[45] = 0
         report[46] = ((config.playerLeds and 0x1F) or 0x20).toByte()
