@@ -183,6 +183,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private long nativeFeedbackLastSentMs;
     private volatile long nativeFeedbackLastAckMs;
     private volatile boolean nativeFeedbackAckEnabled;
+    private volatile int effectiveStreamBitrate;
     private final Runnable nativeFeedbackTick = new Runnable() {
         @Override public void run() {
             if (!connected) return;
@@ -193,7 +194,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             int rtt = info == -1 ? -1 : (int) (info >>> 32);
             boolean enabled = nativeFeedbackPolicy.evaluate(mode,
                     prefs.getBoolean(com.limelight.dualsense.NativeFeedbackPolicy.NATIVE_CONTROLLER_PREF, true),
-                    !"off".equals(prefConfig.dualSenseAudioMode), prefConfig.bitrate,
+                    !"off".equals(prefConfig.dualSenseAudioMode), effectiveStreamBitrate,
                     nativeFeedbackConnectionPoor, rtt, now);
             if (now - nativeFeedbackLastSentMs >= 2000 || enabled != nativeFeedbackRequested) {
                 nativeFeedbackRequested = enabled;
@@ -926,6 +927,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             chosenFrameRate *= prefConfig.framePacingWarpFactor;
         }
 
+        // Policy must use the bitrate actually sent on this network. In
+        // particular, a metered connection uses prefConfig.meteredBitrate.
+        effectiveStreamBitrate = isMetered ? prefConfig.meteredBitrate : prefConfig.bitrate;
         StreamConfiguration config = new StreamConfiguration.Builder()
                 .setResolution(
                         displayWidth,
@@ -938,7 +942,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 .setResolutionScaleFactor(prefConfig.resolutionScaleFactor)
                 .setApp(app)
                 .setEnableUltraLowLatency(prefConfig.enableUltraLowLatency)
-                .setBitrate(isMetered ? prefConfig.meteredBitrate: prefConfig.bitrate)
+                .setBitrate(effectiveStreamBitrate)
                 .setEnableSops(prefConfig.enableSops)
                 .enableLocalAudioPlayback(prefConfig.playHostAudio)
                 .setMaxPacketSize(1392)
