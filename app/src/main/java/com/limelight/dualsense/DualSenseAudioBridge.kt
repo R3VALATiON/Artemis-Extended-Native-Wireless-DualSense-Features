@@ -179,6 +179,7 @@ object DualSenseAudioBridge {
             } else {
                 @Suppress("DEPRECATION") appContext.registerReceiver(permissionReceiver, filter)
             }
+            DualSenseMicrophoneBridge.registerRecovery()
             initialized = true
         }
     }

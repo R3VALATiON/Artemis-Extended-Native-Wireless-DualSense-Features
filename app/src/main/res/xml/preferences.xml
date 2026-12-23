@@ -45,6 +45,11 @@
             android:summary="@string/summary_dualsense_bluetooth_haptics_experimental"
             android:title="@string/title_dualsense_bluetooth_haptics_experimental"
             app:iconSpaceReserved="false" />
+        <Preference
+            android:key="dualsense_recovery_center"
+            android:summary="@string/summary_dualsense_recovery_center"
+            android:title="@string/title_dualsense_recovery_center"
+            app:iconSpaceReserved="false" />
         <ListPreference
             android:defaultValue="dualsense"
             android:entries="@array/dualsense_microphone_source_names"

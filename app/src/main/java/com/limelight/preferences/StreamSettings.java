@@ -643,6 +643,15 @@ public class StreamSettings extends AppCompatActivity {
         }
 
         public void initializePreferences() {
+
+            Preference recovery = findPreference("dualsense_recovery_center");
+            if (recovery != null) {
+                recovery.setOnPreferenceClickListener(preference -> {
+                    startActivity(new android.content.Intent(requireActivity(),
+                            com.limelight.RecoveryActivity.class));
+                    return true;
+                });
+            }
             addPreferencesFromResource(R.xml.preferences);
             PreferenceScreen screen = getPreferenceScreen();
 

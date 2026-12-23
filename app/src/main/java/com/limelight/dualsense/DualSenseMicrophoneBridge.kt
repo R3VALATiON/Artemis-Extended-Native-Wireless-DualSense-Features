@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
+import com.limelight.Game
 import com.limelight.LimeLog
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -21,8 +22,11 @@ object DualSenseMicrophoneBridge {
     const val SOURCE_OFF = "off"
     const val SOURCE_DEVICE = "device"
     const val SOURCE_DUALSENSE = "dualsense"
+    private const val FAIL_CLOSED_ID = "microphone"
+    private const val FAIL_CLOSED_TITLE = "DualSense microphone capture"
 
     @Volatile private var selectedSource = SOURCE_OFF
+    @Volatile private var recoveryContext: Context? = null
     @Volatile private var muted = false
     @Volatile private var running = false
     private val stopRequested = AtomicBoolean(false)
@@ -57,6 +61,22 @@ object DualSenseMicrophoneBridge {
     @JvmStatic fun isMuted(): Boolean = muted
     @JvmStatic fun isRunning(): Boolean = running
 
+    @JvmStatic fun registerRecovery() {
+        FailClosedCenter.registerRetry(FAIL_CLOSED_ID) { context ->
+            val game = Game.instance
+            game != null && game.connected && start(context)
+        }
+    }
+
+    /** Record a fail-closed start refusal and return false for concise call sites. */
+    private fun failClosed(reason: String): Boolean {
+        LimeLog.warning("DualSense microphone: $reason")
+        recoveryContext?.let {
+            FailClosedCenter.recordFailure(it, FAIL_CLOSED_ID, FAIL_CLOSED_TITLE, reason)
+        }
+        return false
+    }
+
     @JvmStatic fun stopIfUsingDualSense() {
         if (selectedSource == SOURCE_DUALSENSE) stop()
     }
@@ -75,13 +95,13 @@ object DualSenseMicrophoneBridge {
     @JvmStatic fun toggleMuted(): Boolean = setMuted(!muted)
 
     @JvmStatic @Synchronized fun start(context: Context): Boolean {
+        recoveryContext = context.applicationContext
         stop()
         if (selectedSource == SOURCE_OFF) {
             return false
         }
         if (!DualSenseMicrophoneNative.start()) {
-            LimeLog.warning("DualSense microphone Opus encoder failed to start")
-            return false
+            return failClosed("Microphone Opus encoder failed to start")
         }
 
         // Privacy fail-closed: a fresh stream never forwards microphone audio
@@ -94,7 +114,7 @@ object DualSenseMicrophoneBridge {
         if (selectedSource == SOURCE_DUALSENSE && DualSenseBridge.controllerConnected) {
             if (!DualSenseMicrophoneNative.startBluetooth()) {
                 DualSenseMicrophoneNative.stop()
-                return false
+                return failClosed("Bluetooth microphone codec failed to start for the HCI bridge")
             }
             DualSenseBridge.setMicrophoneMuted(muted)
             DualSenseBridge.setBluetoothMicrophoneCapture(true)
@@ -114,6 +134,7 @@ object DualSenseMicrophoneBridge {
                 isDaemon = true
                 start()
             }
+            FailClosedCenter.recordSuccess(context, FAIL_CLOSED_ID)
             LimeLog.info("DualSense Bridge microphone capture armed")
             return true
         }
@@ -121,7 +142,7 @@ object DualSenseMicrophoneBridge {
         if (selectedSource == SOURCE_DUALSENSE && DirectDualSenseBt.isDirectHidConnected(context)) {
             if (!DualSenseMicrophoneNative.startBluetooth()) {
                 DualSenseMicrophoneNative.stop()
-                return false
+                return failClosed("Bluetooth microphone codec failed to start for direct Bluetooth")
             }
             bluetoothFrameQueue.clear()
             bluetoothFramesDropped = 0
@@ -143,8 +164,9 @@ object DualSenseMicrophoneBridge {
                 bluetoothDecodeThread?.interrupt()
                 bluetoothDecodeThread = null
                 DualSenseMicrophoneNative.stop()
-                return false
+                return failClosed("Direct Bluetooth controller refused microphone capture enablement")
             }
+            FailClosedCenter.recordSuccess(context, FAIL_CLOSED_ID)
             LimeLog.info("Direct DualSense Bluetooth microphone capture armed")
             return true
         }
@@ -152,9 +174,8 @@ object DualSenseMicrophoneBridge {
         val minBuffer = AudioRecord.getMinBufferSize(48_000,
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuffer <= 0) {
-            LimeLog.warning("DualSense microphone: unsupported 48 kHz mono capture")
             DualSenseMicrophoneNative.stop()
-            return false
+            return failClosed("Unsupported 48 kHz mono capture on this device")
         }
         val bufferSize = maxOf(minBuffer * 2, 960 * 2 * 4)
         val audioRecord = createRecorder(bufferSize) ?: run {
@@ -168,10 +189,9 @@ object DualSenseMicrophoneBridge {
                 it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
             }
             if (controllerMic == null) {
-                LimeLog.warning("DualSense microphone endpoint not found; waiting for a USB controller audio input")
                 audioRecord.release()
                 DualSenseMicrophoneNative.stop()
-                return false
+                return failClosed("DualSense USB microphone endpoint not found; connect the controller over USB")
             }
             if (!audioRecord.setPreferredDevice(controllerMic)) {
                 LimeLog.warning("Android refused the DualSense microphone preferred audio route")
@@ -181,16 +201,14 @@ object DualSenseMicrophoneBridge {
         try {
             audioRecord.startRecording()
         } catch (error: Throwable) {
-            LimeLog.warning("DualSense microphone capture start failed: ${error.message}")
             audioRecord.release()
             DualSenseMicrophoneNative.stop()
-            return false
+            return failClosed("Microphone capture start failed: ${error.message}")
         }
         if (audioRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-            LimeLog.warning("DualSense microphone capture did not enter recording state")
             audioRecord.release()
             DualSenseMicrophoneNative.stop()
-            return false
+            return failClosed("Microphone capture did not enter recording state")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
             selectedSource == SOURCE_DUALSENSE) {
@@ -198,11 +216,10 @@ object DualSenseMicrophoneBridge {
             val routedType = routed?.type
             if (routed == null || (routedType != AudioDeviceInfo.TYPE_USB_DEVICE &&
                     routedType != AudioDeviceInfo.TYPE_USB_HEADSET)) {
-                LimeLog.warning("Refusing microphone capture: active route is not the USB DualSense microphone")
                 try { audioRecord.stop() } catch (_: Throwable) { }
                 audioRecord.release()
                 DualSenseMicrophoneNative.stop()
-                return false
+                return failClosed("Refused capture: active microphone route is not the USB DualSense microphone")
             }
         }
 
@@ -215,6 +232,7 @@ object DualSenseMicrophoneBridge {
         }
         DualSenseWiredOutput.setMicrophoneMuted(muted)
         DirectDualSenseBt.setMicrophoneMuted(muted)
+        FailClosedCenter.recordSuccess(context, FAIL_CLOSED_ID)
         LimeLog.info("Client microphone capture started: $selectedSource")
         return true
     }
@@ -285,10 +303,10 @@ object DualSenseMicrophoneBridge {
         }
     } catch (_: SecurityException) {
         // RECORD_AUDIO can be revoked between the start check and recorder construction.
-        LimeLog.warning("Microphone permission unavailable; capture was not started")
+        failClosed("Microphone permission unavailable or revoked")
         null
     } catch (error: Throwable) {
-        LimeLog.warning("DualSense microphone recorder creation failed: ${error.message}")
+        failClosed("Microphone recorder creation failed: ${error.message}")
         null
     }
 
