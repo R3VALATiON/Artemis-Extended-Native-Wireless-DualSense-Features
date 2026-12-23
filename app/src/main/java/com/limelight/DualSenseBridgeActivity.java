@@ -68,6 +68,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private TextView directBtStatusTitle;
     private TextView directBtStatusDetails;
     private TextView directBtResult;
+    private TextView directBtTriggerLive;
     private Spinner companionTriggerModeSpinner;
     private Spinner companionTriggerTargetSpinner;
     private SeekBar companionTriggerStartBar;
@@ -321,6 +322,10 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         directBtResult = text("Direct Bluetooth test path idle.", 13, TEXT_SECONDARY);
         directBtResult.setPadding(0, dp(4), 0, dp(2));
         directBt.addView(directBtResult);
+        directBtTriggerLive = text("Live triggers: L2 0.00 · R2 0.00", 14, Color.WHITE);
+        directBtTriggerLive.setTypeface(Typeface.MONOSPACE);
+        directBtTriggerLive.setPadding(0, dp(4), 0, dp(2));
+        directBt.addView(directBtTriggerLive);
         root.addView(directBt, match(dp(12)));
 
         LinearLayout connection = card();
@@ -876,6 +881,20 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     }
 
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if (directBtAvailable && directBtTriggerLive != null) {
+            // DualSense exposes analog L2/R2 as LTRIGGER/RTRIGGER on most
+            // Android builds; BRAKE/GAS is the fallback mapping used by the
+            // controller handler. Show whichever pair carries the movement.
+            float lt = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+                    event.getAxisValue(MotionEvent.AXIS_BRAKE));
+            float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+                    event.getAxisValue(MotionEvent.AXIS_GAS));
+            lt = Math.max(0f, Math.min(1f, lt));
+            rt = Math.max(0f, Math.min(1f, rt));
+            directBtTriggerLive.setText(String.format(Locale.US,
+                    "Live triggers: L2 %.2f (%d/255) · R2 %.2f (%d/255)",
+                    lt, Math.round(lt * 255f), rt, Math.round(rt * 255f)));
+        }
         if (!wiredInputTestActive) return super.onGenericMotionEvent(event);
         String value = String.format(Locale.US,
                 "Sticks  L %.2f,%.2f  R %.2f,%.2f\nTriggers  L %.2f  R %.2f\nHat %.0f,%.0f",
