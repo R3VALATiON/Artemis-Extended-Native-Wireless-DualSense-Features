@@ -797,7 +797,12 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private void refreshDirectBtCard() {
         if (directBtStatusTitle == null || directBtStatusDetails == null) return;
         if (!directBtProbeInFlight.compareAndSet(false, true)) return;
+        // The hidden Bluetooth profile proxy must be requested on a Looper
+        // thread. Give the asynchronous HID_HOST callback a short window before
+        // reading the connection snapshot on a background probe thread.
+        DirectDualSenseBt.warmUp(this);
         Thread probe = new Thread(() -> {
+            try { Thread.sleep(350L); } catch (InterruptedException ignored) { }
             boolean connected = false;
             try {
                 connected = DirectDualSenseBt.isDirectHidConnected(getApplicationContext());

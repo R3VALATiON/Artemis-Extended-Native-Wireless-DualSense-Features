@@ -128,6 +128,19 @@ object DirectDualSenseBt {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
+    /**
+     * Starts the hidden HID_HOST profile proxy from the main thread once the
+     * runtime Bluetooth permission is available. getProfileProxy delivers its
+     * callback through a Handler; doing it on a plain worker thread can leave
+     * the proxy unconnected or fail before the callback is ever delivered.
+     */
+    @JvmStatic fun warmUp(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !permissionGranted(context)) return
+        val active = bridge ?: return
+        val status = runCatching { active.getStatus(true) }.getOrNull() ?: return
+        if (!status.proxyReady) active.start()
+    }
+
     @JvmStatic fun isConnected(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || DualSenseBridge.controllerConnected) return false
         return isDirectHidConnected(context)
