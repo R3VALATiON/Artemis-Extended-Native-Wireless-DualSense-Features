@@ -42,7 +42,6 @@ import com.limelight.dualsense.DualSenseWiredOutput;
 import com.limelight.dualsense.DirectDualSenseBt;
 import com.limelight.dualsense.DirectDualSenseBtLocalHaptics;
 import com.limelight.dualsense.DirectDualSenseBtTriggerTest;
-import com.limelight.dualsense.TabletVibrationSensorMonitor;
 import com.limelight.binding.input.driver.DualSenseController;
 import com.limelight.utils.UiHelper;
 
@@ -109,8 +108,6 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private boolean directBtInputTestActive;
     private final AtomicBoolean directBtProbeInFlight = new AtomicBoolean(false);
     private volatile boolean directBtAvailable;
-    private boolean companionHapticsSensorScheduled;
-    private boolean directBtHapticsSensorScheduled;
     private TextView statusTitle;
     private TextView statusDetails;
     private TextView batteryView;
@@ -908,34 +905,23 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             directBtResult.setText("No direct Bluetooth DualSense connected.");
             return;
         }
-        if (directBtHapticsSensorScheduled || DirectDualSenseBtLocalHaptics.isRunning()) {
+        if (DirectDualSenseBtLocalHaptics.isRunning()) {
             directBtResult.setText("Direct Bluetooth haptics test is already running...");
             return;
         }
         int frequencyHz = companionFrequencyBar.getProgress() + 40;
         int amplitudePercent = companionAmplitudeBar.getProgress() + 5;
-        TabletVibrationSensorMonitor.start(this, "direct-bluetooth-full-band");
-        directBtHapticsSensorScheduled = true;
-        directBtResult.setText("Measuring quiet sensor baseline for 0.6 s...");
+        if (!DirectDualSenseBtLocalHaptics.startFullBandTest(getApplicationContext(),
+                frequencyHz, amplitudePercent, 2200L)) {
+            directBtResult.setText("Direct Bluetooth haptics test is already running...");
+            return;
+        }
+        directBtResult.setText("Direct Bluetooth full-band haptics: " + frequencyHz + " Hz, " +
+                amplitudePercent + "% for 2.2 s...");
         mainHandler.postDelayed(() -> {
-            String baseline = TabletVibrationSensorMonitor.snapshotAndReset();
-            if (!DirectDualSenseBtLocalHaptics.startFullBandTest(getApplicationContext(),
-                    frequencyHz, amplitudePercent, 2200L)) {
-                TabletVibrationSensorMonitor.stop();
-                directBtHapticsSensorScheduled = false;
-                directBtResult.setText("Direct Bluetooth haptics test is already running...");
-                return;
-            }
-            directBtResult.setText("Direct Bluetooth full-band haptics: " + frequencyHz + " Hz, " +
-                    amplitudePercent + "% for 2.2 s...");
-            mainHandler.postDelayed(() -> {
-                String active = TabletVibrationSensorMonitor.stop();
-                directBtResult.setText(DirectDualSenseBtLocalHaptics.getLastResult() +
-                        "\nSensor baseline (quiet): " + baseline + "\nSensor active: " + active);
-                directBtHapticsSensorScheduled = false;
-                refresh();
-            }, 3600);
-        }, 600);
+            directBtResult.setText(DirectDualSenseBtLocalHaptics.getLastResult());
+            refresh();
+        }, 3600);
     }
 
     private void testDirectBtTrigger(int mode, String label) {
@@ -1123,32 +1109,21 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private void startCompanionHapticsTest() {
         int frequencyHz = companionFrequencyBar.getProgress() + 40;
         int amplitudePercent = companionAmplitudeBar.getProgress() + 5;
-        if (companionHapticsSensorScheduled || DualSenseBridgeCompanion.isRunning()) {
+        if (DualSenseBridgeCompanion.isRunning()) {
             wiredInputStatus.setText("Companion full-band haptics test is already running...");
             return;
         }
-        TabletVibrationSensorMonitor.start(this, "companion-full-band");
-        companionHapticsSensorScheduled = true;
-        wiredInputStatus.setText("Measuring quiet sensor baseline for 0.6 s...");
+        if (!DualSenseBridgeCompanion.startFullBandHapticTest(getApplicationContext(),
+                frequencyHz, amplitudePercent, 2200L)) {
+            wiredInputStatus.setText("Companion full-band haptics test is already running...");
+            return;
+        }
+        wiredInputStatus.setText("Companion full-band haptics: " + frequencyHz + " Hz, " +
+                amplitudePercent + "% for 2.2 s...");
         mainHandler.postDelayed(() -> {
-            String baseline = TabletVibrationSensorMonitor.snapshotAndReset();
-            if (!DualSenseBridgeCompanion.startFullBandHapticTest(getApplicationContext(),
-                    frequencyHz, amplitudePercent, 2200L)) {
-                TabletVibrationSensorMonitor.stop();
-                companionHapticsSensorScheduled = false;
-                wiredInputStatus.setText("Companion full-band haptics test is already running...");
-                return;
-            }
-            wiredInputStatus.setText("Companion full-band haptics: " + frequencyHz + " Hz, " +
-                    amplitudePercent + "% for 2.2 s...");
-            mainHandler.postDelayed(() -> {
-                String active = TabletVibrationSensorMonitor.stop();
-                wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult() +
-                        "\nSensor baseline (quiet): " + baseline + "\nSensor active: " + active);
-                companionHapticsSensorScheduled = false;
-                refresh();
-            }, 2800);
-        }, 600);
+            wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
+            refresh();
+        }, 2800);
     }
 
     /** Adaptive trigger toggle for the USB DS5_Bridge companion custom-effect path. */
