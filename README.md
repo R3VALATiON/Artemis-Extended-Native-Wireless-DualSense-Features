@@ -6,7 +6,7 @@ Artemis Android Extended is a game-streaming client for Android phones and table
 
 It also adds **Remote Play** (Chiaki-NG integration): a persistent "Remote Play" option on the home/computers screen that lets you stream from a PS5/PS4 over your local network (LAN) or over the internet via PlayStation Network (PSN), even when no PCs are discovered.
 
-**Latest release:** [v20.2.6-remote-play-fixes — ARM64 APK, release notes & SHA-256](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v20.2.6-remote-play-fixes) · Active branch: [`wp-n1-traffic`](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/wp-n1-traffic) · Build docs: [BUILD_NOTES.md](BUILD_NOTES.md) · [BUILD_NOTICE.md](BUILD_NOTICE.md)
+**Latest release:** [v20.2.9 — ARM64 APK, release notes & SHA-256](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v20.2.9) · Active branch: [`wp-n1-traffic`](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/wp-n1-traffic) · Build docs: [BUILD_NOTES.md](BUILD_NOTES.md) · [BUILD_NOTICE.md](BUILD_NOTICE.md)
 
 ---
 
