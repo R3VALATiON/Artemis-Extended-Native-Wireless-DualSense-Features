@@ -2,6 +2,8 @@
 
 > **Unofficial experimental fork by R3VALATiON.** Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) and [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended). Builds are not official upstream releases and imply no upstream endorsement. Report fork-specific issues here.
 
+Artemis Android Extended is a game-streaming client for Android phones and tablets that connects to your PC (Apollo Extended, Apollo, or Sunshine) over your local network or internet. This fork focuses on bringing native PlayStation DualSense features—adaptive triggers, full-band HD haptics, lightbar/player LEDs, touchpad, gyro, and microphone controls—to wireless and wired controllers, including direct Android Bluetooth, DS5_Bridge/Pico USB adapters, and external USB Bluetooth HCI dongles.
+
 **Latest release:** [v20.2.6-exp-dualsense-2026-12-27 — ARM64 APK, release notes & SHA-256](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v20.2.6-exp-dualsense-2026-12-27) · Active branch: [`wp-n1-traffic`](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/wp-n1-traffic) · Build docs: [BUILD_NOTES.md](BUILD_NOTES.md) · [BUILD_NOTICE.md](BUILD_NOTICE.md)
 
 ---
