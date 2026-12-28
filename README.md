@@ -137,3 +137,9 @@ Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android).
 Thanks to **Idkiamaguy645** and the [CloudPad-Android-Dualsense-Wireless](https://github.com/TechAntohere/CloudPad-Android-Dualsense-Wireless) project for demonstrating the Android wireless HID approach used to enable full-featured DualSense operation without an external Bluetooth adapter.
 
 The Windows client is also available: [Moonlight Extended for Windows](https://github.com/Taveszfito/moonlight-extended).
+
+#### Third-party & icon attributions
+
+- **Chiaki-NG (Android)** — [SalamiTheMan/chiaki-ng-android-extended](https://github.com/SalamiTheMan/chiaki-ng-android-extended). License: AGPL-3.0.
+- **Remote Play menu icon** — Simple Icons "Playstation" icon, [simpleicons.org](https://simpleicons.org/). License: CC0-1.0 (Creative Commons Zero 1.0 Universal — public domain dedication). Attribution appreciated but not required; CC0 permits free recoloring and resizing. Copyright CC0 does not grant trademark rights — "PlayStation"/"PS5" and the console design are Sony trademarks; confirm trademark clearance before shipping.
+- **PSN/SIE registration** — Registration with Sony Interactive Entertainment / PlayStation Network is required for PSN use. This is a trademark/registration matter separate from the CC0 icon copyright; clear trademark use before shipping.

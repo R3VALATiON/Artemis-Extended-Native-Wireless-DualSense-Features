@@ -1021,4 +1021,25 @@
     <string name="dualsense_bridge_status_paired">DualSense paired; waiting for encryption…</string>
     <string name="dualsense_bridge_status_disconnected_reason">Disconnected: %1$s (0x%2$s)</string>
     <string name="dualsense_bridge_status_disconnected_code">Disconnected (0x%1$s)</string>
+
+    <!-- Remote Play (Chiaki-NG integration) -->
+    <string name="remoteplay_title">Remote Play</string>
+    <string name="remoteplay_subtitle">Stream from a PlayStation console over your network or the internet</string>
+    <string name="remoteplay_local">Local (LAN)</string>
+    <string name="remoteplay_local_subtitle">Discover and stream from a PS5/PS4 on your local network</string>
+    <string name="remoteplay_internet">Internet (PSN)</string>
+    <string name="remoteplay_internet_subtitle">Stream from your PS5 over the internet via PlayStation Network</string>
+    <string name="remoteplay_no_hosts_found">No Remote Play hosts found on your local network.</string>
+    <string name="remoteplay_launch_failed">Could not start Remote Play stream: %1$s</string>
+
+    <!-- Internet Remote Play (PSN) -->
+    <string name="internet_remote_play_title">Internet Remote Play</string>
+    <string name="internet_remote_play_subtitle">Sign in to PlayStation Network and stream your PS5 over the internet.</string>
+    <string name="internet_remote_play_idle">Idle</string>
+    <string name="internet_remote_play_streaming">Streaming</string>
+    <string name="internet_remote_play_error">Error</string>
+    <string name="internet_remote_play_sign_in_psn">Sign in to PSN</string>
+    <string name="internet_remote_play_register">Register Console</string>
+    <string name="internet_remote_play_connect">Connect</string>
+    <string name="internet_remote_play_disconnect">Disconnect</string>
 </resources>

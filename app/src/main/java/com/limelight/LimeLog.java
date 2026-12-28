@@ -18,6 +18,33 @@ public class LimeLog {
     public static void severe(String msg) {
         LOGGER.severe(msg);
     }
+
+    public static void e(String tag, String msg) {
+        LOGGER.severe(tag + ": " + msg);
+    }
+
+    public static void e(String tag, String msg, Throwable tr) {
+        LOGGER.severe(tag + ": " + msg);
+        if (tr != null) {
+            LOGGER.log(java.util.logging.Level.SEVERE, msg, tr);
+        }
+    }
+
+    public static void i(String tag, String msg) {
+        LOGGER.info(tag + ": " + msg);
+    }
+
+    public static void v(String tag, String msg) {
+        LOGGER.fine(tag + ": " + msg);
+    }
+
+    public static void w(String tag, String msg) {
+        LOGGER.warning(tag + ": " + msg);
+    }
+
+    public static void d(String tag, String msg) {
+        LOGGER.fine(tag + ": " + msg);
+    }
     
     public static void setFileHandler(String fileName) throws IOException {
         LOGGER.addHandler(new FileHandler(fileName));

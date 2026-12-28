@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Flat white PlayStation 5 system icon (remote play). CC0-1.0, derived from Simple Icons "Playstation". -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,2 C9.2,2 7,4 6.5,7 L6.5,17 C6.5,19.8 8.5,22 12,22 C15.5,22 17.5,19.8 17.5,17 L17.5,7 C17,4 14.8,2 12,2 Z" />
+</vector>

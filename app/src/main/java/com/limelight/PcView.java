@@ -892,8 +892,31 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             noPcFoundLayout.setVisibility(View.INVISIBLE);
         }
 
+        // Ensure the persistent "Remote Play" entry is present (always visible, even with no PCs).
+        ensureRemotePlayEntry();
+
         // Notify the view that the data has changed
         pcGridAdapter.notifyDataSetChanged();
+    }
+
+    /**
+     * Adds the persistent "Remote Play" grid entry so it is always visible,
+     * even when no PCs are discovered.
+     */
+    private void ensureRemotePlayEntry() {
+        // Avoid adding a duplicate entry across polling / resume cycles.
+        boolean already = false;
+        for (int i = 0; i < pcGridAdapter.getCount(); i++) {
+            PcView.ComputerObject obj = (PcView.ComputerObject) pcGridAdapter.getItem(i);
+            if (obj != null && obj.remotePlay) {
+                already = true;
+                break;
+            }
+        }
+        if (!already) {
+            pcGridAdapter.addRemotePlayEntry(PcView.ComputerObject.remotePlayEntry());
+            pcGridAdapter.notifyDataSetChanged();
+        }
     }
 
     @Override
@@ -909,6 +932,11 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             public void onItemClick(AdapterView<?> arg0, View arg1, int pos,
                                     long id) {
                 ComputerObject computer = (ComputerObject) pcGridAdapter.getItem(pos);
+                if (computer.remotePlay) {
+                    // Persistent "Remote Play" entry: offer Local (LAN) or Internet (PSN).
+                    showRemotePlayChoiceDialog();
+                    return;
+                }
                 if (computer.details.state == ComputerDetails.State.UNKNOWN ||
                     computer.details.state == ComputerDetails.State.OFFLINE) {
                     // Open the context menu if a PC is offline or refreshing
@@ -925,8 +953,35 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         registerForContextMenu(listView);
     }
 
+    /**
+     * Shows a small choice dialog when the persistent "Remote Play" entry is tapped:
+     * "Local" (LAN discovery) or "Internet" (PSN / internet Remote Play).
+     */
+    private void showRemotePlayChoiceDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.remoteplay_title)
+                .setItems(new CharSequence[] {
+                        getString(R.string.remoteplay_local),
+                        getString(R.string.remoteplay_internet)
+                }, (dialog, which) -> {
+                    if (which == 0) {
+                        // Local (LAN) Remote Play
+                        startActivity(new Intent(PcView.this,
+                                com.limelight.remoteplay.RemotePlayLocalActivity.class));
+                    } else {
+                        // Internet (PSN) Remote Play
+                        startActivity(new Intent(PcView.this,
+                                RemotePlayInternetActivity.class));
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
     public static class ComputerObject {
         public ComputerDetails details;
+        /** When true, this grid entry is the persistent "Remote Play" option rather than a discovered PC. */
+        public boolean remotePlay;
 
         public ComputerObject(ComputerDetails details) {
             if (details == null) {
@@ -935,8 +990,18 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             this.details = details;
         }
 
+        /** Builds a persistent Remote Play grid entry. */
+        public static ComputerObject remotePlayEntry() {
+            ComputerObject obj = new ComputerObject(null);
+            obj.remotePlay = true;
+            return obj;
+        }
+
         @Override
         public String toString() {
+            if (remotePlay) {
+                return "Remote Play";
+            }
             return details.name;
         }
         public String guessManagementUrl() {

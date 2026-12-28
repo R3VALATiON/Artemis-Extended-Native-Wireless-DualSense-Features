@@ -12,8 +12,8 @@ android {
         minSdk 21
         targetSdk 34
 
-        versionName "20.2.6-personal-dev-0.2.0"
-        versionCode = 57
+        versionName "20.2.6-personal-dev-remote-play"
+        versionCode = 58
         // Empty for normal builds; "native" or "bridge" for the two A/B test APKs.
         buildConfigField "String", "AB_MODE", "\"${project.findProperty('artemisAbMode') ?: ''}\""
 
@@ -199,6 +199,9 @@ dependencies {
     implementation 'org.opencv:opencv:4.12.0'
     // Direct Bluetooth DualSense feedback uses Android's hidden HID-host output APIs.
     implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
+
+    // Remote Play PSN token storage: EncryptedSharedPreferences backed by Android Keystore.
+    implementation 'androidx.security:security-crypto:1.1.0-alpha06'
 
     // Unit test dependencies
     testImplementation 'junit:junit:4.13.2'

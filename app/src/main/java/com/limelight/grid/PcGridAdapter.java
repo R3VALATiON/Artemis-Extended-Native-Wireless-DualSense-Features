@@ -36,6 +36,12 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
         sortList();
     }
 
+    /** Adds the persistent Remote Play grid entry, sorted after any real PCs. */
+    public void addRemotePlayEntry(PcView.ComputerObject remotePlay) {
+        itemList.add(remotePlay);
+        sortList();
+    }
+
     private void sortList() {
         Collections.sort(itemList, new Comparator<PcView.ComputerObject>() {
             @Override
@@ -51,6 +57,17 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
 
     @Override
     public void populateView(View parentView, ImageView imgView, RelativeLayout gridMask, ProgressBar prgView, TextView txtView, ImageView overlayView, PcView.ComputerObject obj) {
+        // Remote Play is a persistent, always-available entry: PS5 icon, no spinner/overlay.
+        if (obj.remotePlay) {
+            imgView.setImageResource(R.drawable.ic_remote_play);
+            imgView.setAlpha(1.0f);
+            prgView.setVisibility(View.INVISIBLE);
+            txtView.setText(R.string.remoteplay_title);
+            txtView.setAlpha(1.0f);
+            overlayView.setVisibility(View.GONE);
+            return;
+        }
+
         imgView.setImageResource(R.drawable.ic_computer);
         if (obj.details.state == ComputerDetails.State.ONLINE) {
             imgView.setAlpha(1.0f);
