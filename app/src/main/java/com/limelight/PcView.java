@@ -416,6 +416,11 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         AdapterContextMenuInfo info = (AdapterContextMenuInfo) menuInfo;
         ComputerObject computer = (ComputerObject) pcGridAdapter.getItem(info.position);
 
+        // Remote Play entry has no PC details - skip context menu.
+        if (computer.remotePlay) {
+            return;
+        }
+
         // Add a header with PC status details
         menu.clearHeader();
         String headerTitle = computer.details.name + " - ";
@@ -990,11 +995,15 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             this.details = details;
         }
 
+        /** Internal constructor for the persistent Remote Play entry (details may be null). */
+        ComputerObject(ComputerDetails details, boolean remotePlay) {
+            this.details = details;
+            this.remotePlay = remotePlay;
+        }
+
         /** Builds a persistent Remote Play grid entry. */
         public static ComputerObject remotePlayEntry() {
-            ComputerObject obj = new ComputerObject(null);
-            obj.remotePlay = true;
-            return obj;
+            return new ComputerObject(null, true);
         }
 
         @Override
@@ -1002,10 +1011,10 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             if (remotePlay) {
                 return "Remote Play";
             }
-            return details.name;
+            return details != null ? details.name : "Remote Play";
         }
         public String guessManagementUrl() {
-            if (details.activeAddress == null) return null;
+            if (details == null || details.activeAddress == null) return null;
             return "https://" + details.activeAddress.address + ":" + (details.guessExternalPort() + 1);
         }
     }
