@@ -11,14 +11,21 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.view.View;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.security.crypto.EncryptedSharedPreferences;
+import androidx.security.crypto.MasterKeys;
 
 import com.limelight.Game;
 import com.limelight.LimeLog;
@@ -34,6 +41,7 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
+import java.net.UnknownHostException;
 import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -90,6 +98,9 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
     private TextView emptyView;
     private ArrayAdapter<RemotePlayHost> hostsAdapter;
     private final Set<RemotePlayHost> discoveredHosts = new LinkedHashSet<>();
+    private EditText manualHostEdit;
+    private Button connectManualHost;
+    private String psnAccessToken;
 
     private DatagramSocket discoverySocket;
     private HandlerThread discoveryThread;
@@ -134,6 +145,29 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
                 launchStream(host);
             }
         });
+
+        // Manual host entry backup (used when LAN discovery finds nothing).
+        manualHostEdit = findViewById(R.id.manual_host_edit);
+        connectManualHost = findViewById(R.id.connect_manual_host);
+        connectManualHost.setOnClickListener(v -> {
+            String addr = manualHostEdit.getText() != null
+                    ? manualHostEdit.getText().toString().trim()
+                    : "";
+            if (addr.isEmpty()) {
+                postToast(getString(R.string.remoteplay_manual_ip_empty));
+                return;
+            }
+            try {
+                InetAddress.getByName(addr); // validate
+            } catch (UnknownHostException e) {
+                postToast(getString(R.string.remoteplay_manual_ip_invalid));
+                return;
+            }
+            launchStream(new RemotePlayHost("Manual (" + addr + ")", addr, "Manual"));
+        });
+
+        // Load any previously saved PSN access token (primary auth for both LAN and Internet).
+        loadPsnAccessToken();
 
         // Acquire a MulticastLock so UDP discovery can send/receive on Wi-Fi.
         // CHANGE_WIFI_MULTICAST_STATE is maxSdkVersion=33, so API 34+ may throw
@@ -376,6 +410,10 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
         intent.putExtra(EXTRA_RP_HOST_NAME, host.name);
         intent.putExtra(EXTRA_RP_HOST_ADDRESS, host.address);
         intent.putExtra(EXTRA_RP_HOST_TYPE, host.type);
+        // Pass the saved PSN access token (primary auth) so the stream can use it.
+        if (psnAccessToken != null && !psnAccessToken.isEmpty()) {
+            intent.putExtra(Game.EXTRA_SERVER_COMMANDS, "psn_access_token=" + psnAccessToken);
+        }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
         try {
@@ -397,6 +435,22 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
     private void postToast(String msg) {
         new Handler(Looper.getMainLooper()).post(() ->
                 Toast.makeText(RemotePlayLocalActivity.this, msg, Toast.LENGTH_SHORT).show());
+    }
+
+    /** Load any previously saved PSN access token (primary auth for LAN and Internet flows). */
+    private void loadPsnAccessToken() {
+        try {
+            SharedPreferences prefs = EncryptedSharedPreferences.create(
+                    "artemis_psn_tokens",
+                    MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
+                    this,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
+            psnAccessToken = prefs.getString("access_token", null);
+        } catch (Exception e) {
+            LimeLog.w(TAG, "Could not read saved PSN access token: " + e.getMessage());
+            psnAccessToken = null;
+        }
     }
 
     /** Simple data class for a discovered Remote Play host. */
