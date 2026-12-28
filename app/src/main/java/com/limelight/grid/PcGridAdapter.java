@@ -46,7 +46,13 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
         Collections.sort(itemList, new Comparator<PcView.ComputerObject>() {
             @Override
             public int compare(PcView.ComputerObject lhs, PcView.ComputerObject rhs) {
-                return lhs.details.name.toLowerCase().compareTo(rhs.details.name.toLowerCase());
+                // Remote Play entries (no PC details) sort after real computers.
+                if (lhs.remotePlay && rhs.remotePlay) return 0;
+                if (lhs.remotePlay) return 1;
+                if (rhs.remotePlay) return -1;
+                String ln = lhs.details != null ? lhs.details.name : "";
+                String rn = rhs.details != null ? rhs.details.name : "";
+                return ln.toLowerCase().compareTo(rn.toLowerCase());
             }
         });
     }

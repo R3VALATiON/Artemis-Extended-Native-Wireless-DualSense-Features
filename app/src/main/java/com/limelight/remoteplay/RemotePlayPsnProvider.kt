@@ -430,13 +430,13 @@ class RemotePlayPsnProvider(
 
     private fun parseTokenResponse(json: String): PsnTokens {
         val obj = com.google.gson.JsonParser.parseString(json).asJsonObject
-        val accessToken = obj.get("access_token").asString
-        val refreshToken = obj.get("refresh_token").asString
-        val idToken = obj.get("id_token").asString
-        val tokenType = obj.get("token_type").asString
-        val scope = obj.get("scope").asString
-        val expiresIn = obj.get("expires_in").asLong
-        val refreshExpiresIn = obj.get("refresh_token_expires_in").asLong
+        val accessToken = obj.get("access_token")?.asString ?: ""
+        val refreshToken = obj.get("refresh_token")?.asString
+        val idToken = obj.get("id_token")?.asString
+        val tokenType = obj.get("token_type")?.asString ?: "Bearer"
+        val scope = obj.get("scope")?.asString ?: PsnOAuth.SCOPE
+        val expiresIn = obj.get("expires_in")?.asLong ?: 0L
+        val refreshExpiresIn = obj.get("refresh_token_expires_in")?.asLong
         val now = System.currentTimeMillis()
         return PsnTokens(
             accessToken = accessToken,
@@ -447,7 +447,7 @@ class RemotePlayPsnProvider(
             expiresIn = expiresIn,
             refreshTokenExpiresIn = refreshExpiresIn,
             accessTokenExpiryMs = now + expiresIn * 1000,
-            refreshTokenExpiryMs = now + refreshExpiresIn * 1000
+            refreshTokenExpiryMs = now + (refreshExpiresIn ?: 0L) * 1000
         )
     }
 

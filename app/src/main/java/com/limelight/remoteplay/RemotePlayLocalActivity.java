@@ -135,10 +135,17 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
         });
 
         // Acquire a MulticastLock so UDP discovery can send/receive on Wi-Fi.
+        // CHANGE_WIFI_MULTICAST_STATE is maxSdkVersion=33, so API 34+ may throw
+        // SecurityException - degrade gracefully (UDP broadcast may be limited).
         WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         if (wifi != null) {
-            multicastLock = wifi.createMulticastLock("remoteplay-discovery");
-            multicastLock.setReferenceCounted(false);
+            try {
+                multicastLock = wifi.createMulticastLock("remoteplay-discovery");
+                multicastLock.setReferenceCounted(false);
+            } catch (SecurityException e) {
+                LimeLog.w(TAG, "MulticastLock unavailable on API 34+ (CHANGE_WIFI_MULTICAST_STATE restricted); UDP discovery may be limited: " + e.getMessage());
+                multicastLock = null;
+            }
         }
     }
 
