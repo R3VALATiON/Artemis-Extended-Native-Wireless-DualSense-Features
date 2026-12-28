@@ -1,141 +1,44 @@
-# Artemis Android — Personal Development & Testing Fork
+# Artemis Android Extended — Wireless DualSense Fork
 
-> [!WARNING]
-> **UNOFFICIAL PERSONAL DEVELOPMENT / TESTING BUILD — R3VALATiON**
->
-> This is an independent experimental fork. Its builds are **not official releases of the original project or the Extended upstream project**, and no upstream endorsement is implied. Features may be incomplete or unverified. Please report issues introduced by this fork here, not as regressions in the main project.
+> **Unofficial experimental fork by R3VALATiON.** Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) and [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended). Builds are not official upstream releases and imply no upstream endorsement. Report fork-specific issues here.
 
-See [personal build descriptions and validation status](BUILD_NOTES.md) and the [notice included with build artifacts](BUILD_NOTICE.md).
-
-The personal implementation is maintained on [feature/native-dualsense-adaptive](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/feature/native-dualsense-adaptive). The upstream documentation below describes the upstream work; it does not certify the validation status of this personal fork.
-
-**Initial personal prerelease:** [v0.2.0-personal-preview.1 — ARM64 APK, changelog and checksums](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v0.2.0-personal-preview.1).
+**Latest release:** [v20.2.6-exp-dualsense-2026-12-27 — ARM64 APK, release notes & SHA-256](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v20.2.6-exp-dualsense-2026-12-27) · Active branch: [`wp-n1-traffic`](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/wp-n1-traffic) · Build docs: [BUILD_NOTES.md](BUILD_NOTES.md) · [BUILD_NOTICE.md](BUILD_NOTICE.md)
 
 ---
 
-## Upstream reference documentation
+## DualSense Connection Modes
 
-# Artemis Android Extended
+Supports end-to-end DualSense features alongside [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended) (Xbox 360, DS4, and native DS5 host emulation). Standard Sunshine/Apollo hosts still work, but native DS5 emulation requires Apollo Extended.
 
-This fork is based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) and adds native DualSense streaming, advanced controller features, input customization, microphone forwarding, and quality-of-life improvements.
+| Mode | Hardware needed | Haptics & Triggers | Built-in Mic | Status |
+|---|---|---|---|---|
+| **Direct Bluetooth** | None (Android 12+) | Classic HID reports (`0x31`/`0x32`/`0x36`/`0x39`), full-band haptics & Feedback/Weapon/Vibration triggers | No (use device mic) | Hardware-validated on Galaxy Tab S6 |
+| **DS5_Bridge / Wired USB** | USB cable or RPi/Pico adapter | Direct USB HID + vendor bulk full-band audio-haptics (3 kHz stereo envelope) & companion triggers | Yes (wired USB) | Owner-confirmed smooth haptics; trigger ACKs verified |
+| **Bluetooth HCI Bridge** | External USB BT dongle | Full HCI DualSense path, battery lightbar & low-battery blink | Yes | Supported (experimental) |
 
----
+**Features across supported modes:** adaptive triggers, full-band/native HD haptics & classic rumble, RGB lightbar & player LEDs, multi-touch touchpad, gyro/motion, controller speaker/headset-jack routing with auto-fallback, and global mute-button gating with in-stream status feedback.
 
-## 🎮 Native DualSense Streaming
+## Settings, Controls & Streaming Features
 
-Artemis Android Extended supports native end-to-end DualSense functionality through [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended).
+- **Bridge Settings UI:** grouped outlined panels with Android-native switches, compact `Effect`/`Apply to` dropdowns, live sticks/triggers/buttons readout, exclusive controller capture while tests are active, and automatic test reset on leaving settings.
+- **Microphone Forwarding:** streams the Android device mic or a confirmed unique DualSense USB mic to Apollo Extended as a Steam Streaming Microphone. Fresh streams start muted; hardware mute is additive and cannot clear software mute.
+- **Input & Convenience:** customizable gyro aim (right stick or KBM mouse), Controller KBM Mode with import/export presets, controller-navigable fullscreen Quick Menu, settings search, and selectable Android or Windows volume buttons (Windows requires [PowerToys Keyboard Manager](https://learn.microsoft.com/windows/powertoys/keyboard-manager)).
 
-On **Android 12 and newer**, a DualSense can connect directly to the Android device over Bluetooth. No external Bluetooth adapter is required anymore.
+## Key Quirks & Recommended Settings
 
-DualSense functionality is available through both wired and wireless connections:
+- **Low latency while keeping DS5 identity:** set `dualsense_audio_mode=off` and `native_feedback_traffic=off` if you see lag from the native audio/HD-haptics pipeline. Keep `native_dualsense_emulation=true`—turning it off causes a fallback from **DS5 → DS4** on Apollo.
+- **Direct Bluetooth setup:** grant **Nearby devices (`BLUETOOTH_CONNECT`)** permission; the hidden `HID_HOST` profile proxy must warm up on the main Looper thread (handled by `DirectDualSenseBt.warmUp()`). Classic HID haptics do **not** rely on Android A2DP/Bluetooth audio profiles.
+- **DS5_Bridge firmware quirks:** firmware `2.0.1` reports protocol `1.24` (client echoes firmware version; advertising `1.25` fails). When the controller sleeps, the adapter enumerates as `1209:db08` until woken.
+- **Privacy:** temporary tablet accelerometer/gyroscope diagnostic code (`TabletVibrationSensorMonitor`) has been completely removed from release builds.
 
-- Adaptive triggers
-- Native HD haptics
-- Conventional rumble
-- Lightbar control
-- Player LED control
-- Multi-touch touchpad input
-- Gyroscope and motion input
-- Built-in controller-speaker audio
-- Automatic headset-jack detection
-- Stream-audio routing to a headset connected to the controller
-- Automatic return to the controller speaker after unplugging the headset
-- DualSense mute button support as a global client microphone mute switch
-- In-stream microphone mute and unmute status feedback
+## Known WIP / Next Steps
 
-The controller maintains its lighting, trigger, audio, haptic, rumble, touchpad, and motion state simultaneously while streaming.
+- Tune full-band haptics crackling/jitter (3.7–8.5 ms worst-case scheduler lateness) and confirm physical feel of companion Weapon/Vibration trigger modes.
+- Finish clean no-trace A/B latency verification with DS5 identity preserved.
+- Complete remaining player/route ownership (WP-P1), hardware mic route/marker validation (WP-M1), fake-clock policy tests (WP-N1), automatic `BLUETOOTH_CONNECT` prompt, and cross-platform parity validation (Windows V2 Qt, Linux, Steam Deck, OnePlus 12).
 
-### Connection support
+## Credits
 
-- **Android 12+ Bluetooth:** Connect the DualSense directly to the Android device without an external adapter.
-- **Wired USB:** Connect the controller directly through USB.
-- The optional USB Bluetooth HCI bridge remains part of Artemis for compatible external Bluetooth adapters and setups that require it.
-
-### Current limitation
-
-The DualSense built-in microphone is not currently available when the controller is connected directly through Android Bluetooth.
-
-DualSense microphone forwarding currently requires either:
-
-- A wired USB connection, or
-- The optional USB Bluetooth HCI bridge
-
-The DualSense mute button and in-stream microphone status feedback work in every connection mode. This limitation applies only to forwarding audio from the controller’s built-in microphone. Other native DualSense features remain available through the direct Android Bluetooth connection.
-
-## 🎙️ Microphone Forwarding
-
-Forward microphone audio from the Android client to the host as a Steam Streaming Microphone device.
-
-- Choose the Android device microphone or an available DualSense microphone as the source
-- Receive in-stream feedback when client microphone forwarding is enabled or disabled
-- Automatically use a headset microphone when supported by the active DualSense connection
-
-Microphone forwarding requires **Apollo Extended** on the host.
-
-The Android device microphone can be used with a directly connected wireless DualSense. The DualSense built-in microphone requires a wired USB connection or the optional USB Bluetooth HCI bridge.
-
-## 🎯 Gyro Aim
-
-Use controller gyro for aiming by blending it into **right-stick input**, or convert it directly into **mouse input** in KBM Mode.
-
-Gyro behavior, sensitivity, activation, and controls are fully customizable.
-
-## ⌨️ Controller KBM Mode
-
-Convert controller input directly into fully customizable **keyboard and mouse controls**, including:
-
-- Controller buttons
-- Analog sticks
-- Triggers
-- Paddles
-- Touchpad
-- Gyroscope
-
-Custom mappings can be saved, imported, and exported as presets.
-
-## 🕹️ Quick Menu
-
-A fullscreen Quick Menu designed for complete controller navigation.
-
-The menu layout and activation shortcut are customizable, and all controls can be used without touching the screen.
-
-## 🔎 Settings Search
-
-Quickly find and access settings without browsing through individual categories.
-
-## 🔊 Android or Windows Volume Control
-
-Choose whether the device volume buttons control **Android volume** or **Windows volume** while streaming.
-
-Windows volume control requires a corresponding [PowerToys Keyboard Manager](https://learn.microsoft.com/windows/powertoys/keyboard-manager) mapping.
-
----
-
-## 🖥️ Apollo Extended Host
-
-[Apollo Extended](https://github.com/Taveszfito/Apollo-Extended) provides **Xbox 360, DualShock 4, and native DualSense host emulation** for Artemis Android Extended.
-
-Together, Artemis Android Extended and Apollo Extended provide native end-to-end DualSense streaming while preserving:
-
-- Adaptive triggers
-- Native HD haptics
-- Controller-speaker audio
-- Lightbar and player LEDs
-- Touchpad input
-- Gyroscope and motion input
-- Conventional rumble
-- Controller-specific microphone controls
-
-Download the host installer from the [Apollo Extended releases](https://github.com/Taveszfito/Apollo-Extended/releases) page.
-
-Standard Sunshine and Apollo hosts remain compatible, but native DualSense emulation and Extended controller selection require Apollo Extended.
-
----
-
-### Credits
-
-Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android).
-
-Thanks to **Idkiamaguy645** and the [CloudPad-Android-Dualsense-Wireless](https://github.com/TechAntohere/CloudPad-Android-Dualsense-Wireless) project for demonstrating the Android wireless HID approach used to enable full-featured DualSense operation without an external Bluetooth adapter.
-
-The Windows client is also available: [Moonlight Extended for Windows](https://github.com/Taveszfito/moonlight-extended).
+- Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) and paired with [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended/releases) ([Windows client](https://github.com/Taveszfito/moonlight-extended)).
+- Android wireless HID reference: **Idkiamaguy645** / [CloudPad-Android-Dualsense-Wireless](https://github.com/TechAntohere/CloudPad-Android-Dualsense-Wireless).
+- Companion bulk protocol reference: [SundayMoments/DS5_Bridge](https://github.com/SundayMoments/DS5_Bridge).
