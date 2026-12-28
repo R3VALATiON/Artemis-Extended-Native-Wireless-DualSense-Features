@@ -4,7 +4,18 @@
 
 Artemis Android Extended is a game-streaming client for Android phones and tablets that connects to your PC (Apollo Extended, Apollo, or Sunshine) over your local network or internet. This fork focuses on bringing native PlayStation DualSense features—adaptive triggers, full-band HD haptics, lightbar/player LEDs, touchpad, gyro, and microphone controls—to wireless and wired controllers, including direct Android Bluetooth, DS5_Bridge/Pico USB adapters, and external USB Bluetooth HCI dongles.
 
-**Latest release:** [v20.2.6-exp-dualsense-2026-12-27 — ARM64 APK, release notes & SHA-256](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v20.2.6-exp-dualsense-2026-12-27) · Active branch: [`wp-n1-traffic`](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/wp-n1-traffic) · Build docs: [BUILD_NOTES.md](BUILD_NOTES.md) · [BUILD_NOTICE.md](BUILD_NOTICE.md)
+It also adds **Remote Play** (Chiaki-NG integration): a persistent "Remote Play" option on the home/computers screen that lets you stream from a PS5/PS4 over your local network (LAN) or over the internet via PlayStation Network (PSN), even when no PCs are discovered.
+
+**Latest release:** [v20.2.6-remote-play — ARM64 APK, release notes & SHA-256](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v20.2.6-remote-play) · Active branch: [`wp-n1-traffic`](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/wp-n1-traffic) · Build docs: [BUILD_NOTES.md](BUILD_NOTES.md) · [BUILD_NOTICE.md](BUILD_NOTICE.md)
+
+---
+
+## Remote Play (home screen)
+
+A persistent **Remote Play** grid item (flat white PS5 system icon) appears on the Artemis computers/home screen **always**, even when no PCs are discovered. Tapping it offers:
+
+- **Local (LAN)** — discovers PS5 / PS4 Remote Play hosts via UDP probes (Chiaki-NG style, port 987) and Artemis mDNS, lists them, and launches a stream session reusing Artemis networking.
+- **Internet (PSN)** — sign in to PlayStation Network via the official PS Remote Play / psxandroid OAuth2 flow. Tokens are persisted in **AndroidX EncryptedSharedPreferences** backed by the **Android Keystore** (AES-GCM), so you log in once and do not re-enter the 8-digit PIN on every launch. PSN/holepunch registration establishes an internet session to your PS5.
 
 ---
 
@@ -30,7 +41,8 @@ Supports end-to-end DualSense features alongside [Apollo Extended](https://githu
 
 - **Low latency while keeping DS5 identity:** set `dualsense_audio_mode=off` and `native_feedback_traffic=off` if you see lag from the native audio/HD-haptics pipeline. Keep `native_dualsense_emulation=true`—turning it off causes a fallback from **DS5 → DS4** on Apollo.
 - **Direct Bluetooth setup:** grant **Nearby devices (`BLUETOOTH_CONNECT`)** permission; the hidden `HID_HOST` profile proxy must warm up on the main Looper thread (handled by `DirectDualSenseBt.warmUp()`). Classic HID haptics do **not** rely on Android A2DP/Bluetooth audio profiles.
-- **DS5_Bridge firmware quirks:** firmware `2.0.1` reports protocol `1.24` (client echoes firmware version; advertising `1.25` fails). When the controller sleeps, the adapter enumerates as `1209:db08` until woken.
+- **PSN Internet Remote Play:** native registration/session wiring (chiaki-ng regist.c/holepunch.c/rudp.c into Artemis NDK) is the remaining native-side integration step; the PSN auth portion runs, and native calls fail gracefully until wired.
+- **DS5_Bridge firmware quirks:** firmware `2.0.1` reports protocol `1.24`; advertising `1.25` fails.
 - **Privacy:** temporary tablet accelerometer/gyroscope diagnostic code (`TabletVibrationSensorMonitor`) has been completely removed from release builds.
 
 ## Known WIP / Next Steps
@@ -38,9 +50,13 @@ Supports end-to-end DualSense features alongside [Apollo Extended](https://githu
 - Tune full-band haptics crackling/jitter (3.7–8.5 ms worst-case scheduler lateness) and confirm physical feel of companion Weapon/Vibration trigger modes.
 - Finish clean no-trace A/B latency verification with DS5 identity preserved.
 - Complete remaining player/route ownership (WP-P1), hardware mic route/marker validation (WP-M1), fake-clock policy tests (WP-N1), automatic `BLUETOOTH_CONNECT` prompt, and cross-platform parity validation (Windows V2 Qt, Linux, Steam Deck, OnePlus 12).
+- Wire chiaki-ng regist.c / holepunch.c / rudp.c into Artemis NDK (`app/src/main/jni/CMakeLists.txt`) so Internet Remote Play registration/session calls work natively.
 
 ## Credits
 
 - Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) and paired with [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended/releases) ([Windows client](https://github.com/Taveszfito/moonlight-extended)).
 - Android wireless HID reference: **Idkiamaguy645** / [CloudPad-Android-Dualsense-Wireless](https://github.com/TechAntohere/CloudPad-Android-Dualsense-Wireless).
 - Companion bulk protocol reference: [SundayMoments/DS5_Bridge](https://github.com/SundayMoments/DS5_Bridge).
+- **Remote Play:** adapted from [Chiaki-NG (Android)](https://github.com/SalamiTheMan/chiaki-ng-android-extended) — SalamiTheMan — License: AGPL-3.0-only (with OpenSSL exception).
+- **Remote Play menu icon:** Simple Icons "Playstation" icon — [simpleicons.org](https://simpleicons.org/) — License: CC0-1.0 (public domain). Attribution appreciated but not required. **Trademark caveat:** CC0 does not grant trademark rights; "PlayStation"/"PS5" and console design are Sony trademarks — confirm trademark clearance before shipping.
+- **PSN / SIE registration:** Sony Interactive Entertainment — PSN OAuth2 endpoints and registration flow. Sony trademarks apply; client credentials embedded in the official app are obfuscation only.
