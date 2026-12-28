@@ -204,12 +204,18 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
         closeDiscoverySocket();
         try {
             discoverySocket = new DatagramSocket(DISCOVERY_PORT);
+            discoverySocket.setReuseAddress(true);
             discoverySocket.setBroadcast(true);
             discoverySocket.setSoTimeout(500);
         } catch (SocketException e) {
             LimeLog.e(TAG, "Failed to open discovery socket", e);
             postToast("Discovery socket unavailable: " + e.getMessage());
             return;
+        }
+
+        // Warn the user if multicast lock is unavailable (API 34+) so they know discovery may fail.
+        if (multicastLock == null) {
+            postToast("Multicast lock unavailable (API 34+). Local discovery may not work — enter the PS5 IP manually below.");
         }
 
         // Build list of broadcast addresses for all IPv4 interfaces.

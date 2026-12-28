@@ -276,13 +276,25 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         authPanel = vertical();
         authPanel.setVisibility(View.GONE);
         authPanel.addView(panelHeader("Sign in to PSN",
-                "Complete the Sony sign-in in the embedded browser. The NPSSO cookie is read automatically.",
+                "Complete the Sony sign-in in the embedded browser, then tap Continue to exchange the NPSSO cookie for tokens.",
                 authPanel));
         psnWebView = new WebView(this);
         psnWebView.getSettings().setJavaScriptEnabled(true);
         psnWebView.getSettings().setDomStorageEnabled(true);
         authPanel.addView(psnWebView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
+        Button continueAuth = actionButton("Continue (exchange NPSSO for tokens)", false, v -> {
+            String npsso = PsnTokenProvider.extractNpsso(psnWebView);
+            if (npsso == null) {
+                setError("Could not read NPSSO cookie. Make sure you signed in to PSN.");
+                return;
+            }
+            setState(State.AUTHENTICATING);
+            log("Exchanging NPSSO for tokens …");
+            tokenProvider.exchangeNpsso(npsso, RemotePlayInternetActivity.this);
+            showPsnWebView(false);
+        });
+        authPanel.addView(continueAuth, match(dp(4)));
         Button closeAuth = actionButton("Close sign-in", false, v -> showPsnWebView(false));
         authPanel.addView(closeAuth, match(dp(4)));
         root.addView(authPanel, match(dp(12)));
