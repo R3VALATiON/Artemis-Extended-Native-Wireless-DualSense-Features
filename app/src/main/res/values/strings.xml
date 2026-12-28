@@ -1031,6 +1031,13 @@
     <string name="remoteplay_internet_subtitle">Stream from your PS5 over the internet via PlayStation Network</string>
     <string name="remoteplay_no_hosts_found">No Remote Play hosts found on your local network.</string>
     <string name="remoteplay_launch_failed">Could not start Remote Play stream: %1$s</string>
+    <!-- Manual IP entry fallback (used when LAN discovery finds nothing) -->
+    <string name="remoteplay_manual_ip_title">Enter console IP address</string>
+    <string name="remoteplay_manual_ip_message">Type the IP address of your PS5 or PS4 on this network.</string>
+    <string name="remoteplay_manual_ip_hint">e.g. 192.168.1.42</string>
+    <string name="remoteplay_manual_ip_empty">Please enter an IP address.</string>
+    <string name="remoteplay_manual_ip_invalid">Invalid IP address.</string>
+    <string name="remoteplay_multicast_lock_unavailable">Multicast lock unavailable (API 34+). Local discovery may not work.</string>
 
     <!-- Internet Remote Play (PSN) -->
     <string name="internet_remote_play_title">Internet Remote Play</string>

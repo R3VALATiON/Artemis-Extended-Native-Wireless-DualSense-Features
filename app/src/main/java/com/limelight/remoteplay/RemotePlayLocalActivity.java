@@ -32,6 +32,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.util.ArrayList;
@@ -47,7 +48,7 @@ import java.util.UUID;
  * Scans the local network for PS5 / PS4 Remote Play hosts using two complementary methods:
  * <ul>
  *   <li>UDP discovery on port 987 (Chiaki-NG DiscoveryManager style): send SRC2/SRC3 probe
- *       packets and listen for RES2/RES3 responses on port 9295.</li>
+ *       packets and listen for RES2/RES3 responses sent back to the probe's source port.</li>
  *   <li>Artemis mDNS discovery (JmDNS / NsdManager via {@link DiscoveryService}) for any
  *       Remote Play hosts advertising themselves via multicast DNS.</li>
  * </ul>
@@ -203,9 +204,14 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
     private void runUdpDiscovery() {
         closeDiscoverySocket();
         try {
-            discoverySocket = new DatagramSocket(DISCOVERY_PORT);
+            // Create the socket unbound first so SO_REUSEADDR takes effect before binding.
+            // Setting reuse after the DatagramSocket(int) constructor binds is ineffective.
+            // This also lets us restart discovery repeatedly without "Address already in use"
+            // failures, and keeps port 987 open to receive PS4/PS5 RES2/RES3 responses.
+            discoverySocket = new DatagramSocket();
             discoverySocket.setReuseAddress(true);
             discoverySocket.setBroadcast(true);
+            discoverySocket.bind(new InetSocketAddress(DISCOVERY_PORT));
             discoverySocket.setSoTimeout(500);
         } catch (SocketException e) {
             LimeLog.e(TAG, "Failed to open discovery socket", e);
@@ -215,7 +221,7 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
 
         // Warn the user if multicast lock is unavailable (API 34+) so they know discovery may fail.
         if (multicastLock == null) {
-            postToast("Multicast lock unavailable (API 34+). Local discovery may not work — enter the PS5 IP manually below.");
+            postToast(getString(R.string.remoteplay_multicast_lock_unavailable));
         }
 
         // Build list of broadcast addresses for all IPv4 interfaces.
