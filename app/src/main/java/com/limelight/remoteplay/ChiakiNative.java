@@ -29,8 +29,6 @@ public final class ChiakiNative {
     public static final int EVENT_CONNECTED = 1;
     public static final int EVENT_LOGIN_PIN_REQUEST = 2;
     public static final int EVENT_QUIT = 3;
-    public static final int EVENT_RUMBLE = 4;
-    public static final int EVENT_REGIST = 5;
 
     // Codec values matching ChiakiCodec
     public static final int CODEC_H264 = 0;

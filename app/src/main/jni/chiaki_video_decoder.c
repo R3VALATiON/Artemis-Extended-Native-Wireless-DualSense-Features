@@ -1,26 +1,48 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
-// Android AMediaCodec hardware video decoder for PlayStation Remote Play (libchiaki).
-// Fixes upstream non-recursive mutex deadlock when clearing the Surface.
+// Low-latency Android AMediaCodec hardware video decoder for PlayStation Remote Play (libchiaki).
+// Applies vendor-specific low-latency decoder hints with tiered fallback, boosts output thread
+// priority, drains stale frames so only the newest frame renders, and returns false on drops
+// so libchiaki immediately requests IDR recovery.
 
 #include "chiaki_video_decoder.h"
 
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
 #include <android/native_window_jni.h>
+#include <ctype.h>
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/system_properties.h>
+#include <time.h>
 
 static int get_android_api_level(void)
 {
+	static int cached_api = 0;
+	if(cached_api > 0)
+		return cached_api;
 	char prop[PROP_VALUE_MAX] = {0};
 	if(__system_property_get("ro.build.version.sdk", prop) > 0)
-		return atoi(prop);
+	{
+		cached_api = atoi(prop);
+		if(cached_api > 0)
+			return cached_api;
+	}
 	return 21;
 }
 
+static int64_t monotonic_time_ns(void)
+{
+	struct timespec ts;
+	if(clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+		return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+	return 0;
+}
+
 typedef media_status_t (*AMediaCodec_setOutputSurface_fn)(AMediaCodec *, ANativeWindow *);
+typedef media_status_t (*AMediaCodec_getName_fn)(AMediaCodec *, char **);
+typedef void (*AMediaCodec_releaseName_fn)(AMediaCodec *, char *);
 
 static media_status_t call_set_output_surface(AMediaCodec *codec, ANativeWindow *window)
 {
@@ -36,6 +58,61 @@ static media_status_t call_set_output_surface(AMediaCodec *codec, ANativeWindow 
 	return fn(codec, window);
 }
 
+static void get_codec_name_lower(AMediaCodec *codec, char *out, size_t out_size)
+{
+	out[0] = '\0';
+	static AMediaCodec_getName_fn get_name_fn = NULL;
+	static AMediaCodec_releaseName_fn rel_name_fn = NULL;
+	static bool resolved = false;
+	if(!resolved)
+	{
+		get_name_fn = (AMediaCodec_getName_fn)dlsym(RTLD_DEFAULT, "AMediaCodec_getName");
+		rel_name_fn = (AMediaCodec_releaseName_fn)dlsym(RTLD_DEFAULT, "AMediaCodec_releaseName");
+		resolved = true;
+	}
+	if(!get_name_fn || !rel_name_fn)
+		return;
+	char *raw = NULL;
+	if(get_name_fn(codec, &raw) == AMEDIA_OK && raw)
+	{
+		size_t i = 0;
+		for(; raw[i] != '\0' && i + 1 < out_size; ++i)
+			out[i] = (char)tolower((unsigned char)raw[i]);
+		out[i] = '\0';
+		rel_name_fn(codec, raw);
+	}
+}
+
+static bool starts_with(const char *str, const char *prefix)
+{
+	return strncmp(str, prefix, strlen(prefix)) == 0;
+}
+
+static bool is_qcom_decoder(const char *name)
+{
+	return starts_with(name, "omx.qcom.") || starts_with(name, "c2.qti.") || starts_with(name, "c2.qcom.");
+}
+
+static bool is_mtk_decoder(const char *name)
+{
+	return starts_with(name, "omx.mtk.") || starts_with(name, "c2.mtk.");
+}
+
+static bool is_exynos_decoder(const char *name)
+{
+	return starts_with(name, "omx.exynos.") || starts_with(name, "c2.exynos.");
+}
+
+static bool is_hisi_decoder(const char *name)
+{
+	return starts_with(name, "omx.hisi.") || starts_with(name, "c2.hisi.");
+}
+
+static bool is_nvidia_decoder(const char *name)
+{
+	return starts_with(name, "omx.nvidia.") || starts_with(name, "c2.nvidia.");
+}
+
 static void *output_thread_func(void *arg);
 
 static const char *codec_mime(ChiakiCodec codec)
@@ -48,6 +125,88 @@ static const char *codec_mime(ChiakiCodec codec)
 		default:
 			return "video/avc";
 	}
+}
+
+static AMediaFormat *build_format_for_tier(
+	ArtemisChiakiVideoDecoder *decoder,
+	const char *mime,
+	const char *codec_name,
+	int api,
+	int tier)
+{
+	AMediaFormat *format = AMediaFormat_new();
+	AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
+	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width > 0 ? decoder->target_width : 1920);
+	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, decoder->target_height > 0 ? decoder->target_height : 1080);
+
+	if(tier >= 3)
+	{
+		// Tier 3: bare minimum baseline format for maximum compatibility
+		return format;
+	}
+
+	int32_t fps = decoder->target_fps > 0 ? decoder->target_fps : 60;
+	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_FRAME_RATE, fps);
+
+	if(api >= 30)
+		AMediaFormat_setInt32(format, "low-latency", 1);
+
+	if(api >= 23)
+		AMediaFormat_setInt32(format, "priority", 0);
+
+	if(tier >= 2)
+	{
+		// Tier 2: standard Android low-latency + realtime priority only
+		return format;
+	}
+
+	// Tier 0 & Tier 1: apply vendor-specific low-latency decoder extensions
+	if(api >= 26)
+	{
+		if(is_qcom_decoder(codec_name))
+		{
+			bool is_omx = starts_with(codec_name, "omx.qcom.");
+			AMediaFormat_setInt32(format, "vendor.qti-ext-dec-low-latency.enable", 1);
+			AMediaFormat_setInt32(format, "vendor.qti-ext-dec-picture-order.enable", is_omx ? 0 : 1);
+			if(tier == 0)
+			{
+				// Snapdragon 8 Gen 2/3/Elite output SW fencing hints
+				AMediaFormat_setInt32(format, "vendor.qti-ext-output-sw-fence-enable.value", 1);
+				AMediaFormat_setInt32(format, "vendor.qti-ext-output-fence.enable", 1);
+				AMediaFormat_setInt32(format, "vendor.qti-ext-output-fence.fence_type", 1);
+			}
+		}
+		else if(is_mtk_decoder(codec_name))
+		{
+			AMediaFormat_setInt32(format, "vdec-lowlatency", 1);
+			AMediaFormat_setInt32(format, "vendor.mtk.vdec.low-latency.mode", 1);
+			AMediaFormat_setInt32(format, "vendor.mtk.vdec.disable-idle", 1);
+		}
+		else if(is_exynos_decoder(codec_name))
+		{
+			AMediaFormat_setInt32(format, "vendor.rtc-ext-dec-low-latency.enable", 1);
+		}
+		else if(is_hisi_decoder(codec_name))
+		{
+			AMediaFormat_setInt32(format, "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req", 1);
+			AMediaFormat_setInt32(format, "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-rdy", -1);
+		}
+		else if(is_nvidia_decoder(codec_name))
+		{
+			AMediaFormat_setInt32(format, "media.low-latency.enable", 1);
+			AMediaFormat_setInt32(format, "vendor.low-latency.enable", 1);
+			AMediaFormat_setInt32(format, "disable-output-reorder", 1);
+		}
+	}
+
+	if(tier == 0 && api >= 23)
+	{
+		// Tier 0: request maximum decoder clock rate & zero B-frame reordering
+		AMediaFormat_setInt32(format, "operating-rate", 32767);
+		AMediaFormat_setInt32(format, "max-bframes", 0);
+	}
+
+	return format;
 }
 
 static bool init_decoder_locked(ArtemisChiakiVideoDecoder *decoder)
@@ -66,31 +225,26 @@ static bool init_decoder_locked(ArtemisChiakiVideoDecoder *decoder)
 		return false;
 	}
 
-	AMediaFormat *format = AMediaFormat_new();
-	AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
-	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width > 0 ? decoder->target_width : 1920);
-	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, decoder->target_height > 0 ? decoder->target_height : 1080);
-	// Prefer low-latency decoding only on Android 11+ (API 30+) where KEY_LOW_LATENCY exists.
-	bool tried_low_latency = false;
-	if(get_android_api_level() >= 30)
+	char codec_name[128];
+	get_codec_name_lower(decoder->codec, codec_name, sizeof(codec_name));
+	int api = get_android_api_level();
+
+	media_status_t status = AMEDIA_ERROR_UNKNOWN;
+	int configured_tier = -1;
+	for(int tier = 0; tier <= 3; ++tier)
 	{
-		AMediaFormat_setInt32(format, "low-latency", 1);
-		tried_low_latency = true;
+		AMediaFormat *format = build_format_for_tier(decoder, mime, codec_name, api, tier);
+		status = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
+		AMediaFormat_delete(format);
+		if(status == AMEDIA_OK)
+		{
+			configured_tier = tier;
+			break;
+		}
+		CHIAKI_LOGW(decoder->log, "AMediaCodec configure tier %d failed (%d) for %s; trying fallback",
+			tier, (int)status, codec_name[0] ? codec_name : mime);
 	}
 
-	media_status_t status = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
-	if(status != AMEDIA_OK && tried_low_latency)
-	{
-		// Some vendor codecs reject KEY_LOW_LATENCY on API 30+; retry without it.
-		CHIAKI_LOGW(decoder->log, "AMediaCodec configure with low-latency failed (%d); retrying standard format", (int)status);
-		AMediaFormat_delete(format);
-		format = AMediaFormat_new();
-		AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
-		AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width > 0 ? decoder->target_width : 1920);
-		AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, decoder->target_height > 0 ? decoder->target_height : 1080);
-		status = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
-	}
-	AMediaFormat_delete(format);
 	if(status != AMEDIA_OK)
 	{
 		CHIAKI_LOGE(decoder->log, "Failed to configure AMediaCodec (%s): %d", mime, (int)status);
@@ -108,7 +262,7 @@ static bool init_decoder_locked(ArtemisChiakiVideoDecoder *decoder)
 		return false;
 	}
 
-	decoder->shutdown_output = false;
+	atomic_store_explicit(&decoder->shutdown_output, false, memory_order_release);
 	ChiakiErrorCode err = chiaki_thread_create(&decoder->output_thread, output_thread_func, decoder);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
@@ -119,7 +273,9 @@ static bool init_decoder_locked(ArtemisChiakiVideoDecoder *decoder)
 		return false;
 	}
 	decoder->output_thread_started = true;
-	CHIAKI_LOGI(decoder->log, "AMediaCodec started (%s %dx%d)", mime, decoder->target_width, decoder->target_height);
+	CHIAKI_LOGI(decoder->log, "AMediaCodec started (%s [%s] %dx%d@%dfps, ll-tier=%d)",
+		mime, codec_name[0] ? codec_name : "default",
+		decoder->target_width, decoder->target_height, decoder->target_fps, configured_tier);
 	return true;
 }
 
@@ -131,7 +287,7 @@ static void kill_decoder_unlocked(ArtemisChiakiVideoDecoder *decoder)
 	chiaki_mutex_lock(&decoder->codec_mutex);
 	if(decoder->codec)
 	{
-		decoder->shutdown_output = true;
+		atomic_store_explicit(&decoder->shutdown_output, true, memory_order_release);
 		join_thread = decoder->output_thread_started;
 	}
 	chiaki_mutex_unlock(&decoder->codec_mutex);
@@ -159,13 +315,17 @@ ChiakiErrorCode artemis_chiaki_video_decoder_init(
 	ChiakiLog *log,
 	int32_t target_width,
 	int32_t target_height,
+	int32_t target_fps,
 	ChiakiCodec codec)
 {
 	memset(decoder, 0, sizeof(*decoder));
 	decoder->log = log;
 	decoder->target_width = target_width;
 	decoder->target_height = target_height;
+	decoder->target_fps = target_fps > 0 ? target_fps : 60;
+	decoder->frame_duration_us = 1000000ULL / (uint64_t)decoder->target_fps;
 	decoder->target_codec = codec;
+	atomic_init(&decoder->shutdown_output, false);
 
 	ChiakiErrorCode err = chiaki_mutex_init(&decoder->codec_mutex, false);
 	if(err != CHIAKI_ERR_SUCCESS)
@@ -193,7 +353,7 @@ void artemis_chiaki_video_decoder_set_surface(ArtemisChiakiVideoDecoder *decoder
 {
 	ANativeWindow *new_window = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
 
-	// If clearing or replacing an active surface, safely tear down decoder outside the lock first
+	// If clearing an active surface, safely tear down decoder outside the lock first
 	if(!new_window)
 	{
 		kill_decoder_unlocked(decoder);
@@ -208,6 +368,12 @@ void artemis_chiaki_video_decoder_set_surface(ArtemisChiakiVideoDecoder *decoder
 	}
 
 	chiaki_mutex_lock(&decoder->codec_mutex);
+	if(decoder->window == new_window && decoder->codec)
+	{
+		ANativeWindow_release(new_window);
+		chiaki_mutex_unlock(&decoder->codec_mutex);
+		return;
+	}
 	if(decoder->window)
 	{
 		ANativeWindow_release(decoder->window);
@@ -245,24 +411,28 @@ bool artemis_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 		if(!init_decoder_locked(decoder))
 		{
 			chiaki_mutex_unlock(&decoder->codec_mutex);
-			return true; // Drop cleanly until Surface is attached
+			return false; // Surface not attached yet; signal frame not decoded so IDR is requested once ready
 		}
 	}
 
+	bool queued_all = true;
+	uint64_t frame_pts = decoder->timestamp_cur;
 	size_t offset = 0;
 	while(offset < buf_size)
 	{
-		ssize_t buf_idx = AMediaCodec_dequeueInputBuffer(decoder->codec, 10000);
+		ssize_t buf_idx = AMediaCodec_dequeueInputBuffer(decoder->codec, 4000);
 		if(buf_idx < 0)
 		{
 			CHIAKI_LOGW(decoder->log, "AMediaCodec_dequeueInputBuffer timeout/error: %zd", buf_idx);
+			queued_all = false;
 			break;
 		}
 		size_t input_buf_size = 0;
 		uint8_t *input_buf = AMediaCodec_getInputBuffer(decoder->codec, (size_t)buf_idx, &input_buf_size);
 		if(!input_buf || input_buf_size == 0)
 		{
-			AMediaCodec_queueInputBuffer(decoder->codec, (size_t)buf_idx, 0, 0, decoder->timestamp_cur, 0);
+			AMediaCodec_queueInputBuffer(decoder->codec, (size_t)buf_idx, 0, 0, frame_pts, 0);
+			queued_all = false;
 			break;
 		}
 		size_t chunk = buf_size - offset;
@@ -272,37 +442,70 @@ bool artemis_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 		offset += chunk;
 
 		media_status_t st = AMediaCodec_queueInputBuffer(
-			decoder->codec, (size_t)buf_idx, 0, chunk, decoder->timestamp_cur, 0);
-		decoder->timestamp_cur += 16667;
+			decoder->codec, (size_t)buf_idx, 0, chunk, frame_pts, 0);
 		if(st != AMEDIA_OK)
 		{
 			CHIAKI_LOGW(decoder->log, "AMediaCodec_queueInputBuffer failed: %d", (int)st);
+			queued_all = false;
 			break;
 		}
 	}
+	if(queued_all)
+	{
+		decoder->timestamp_cur += decoder->frame_duration_us;
+	}
 	chiaki_mutex_unlock(&decoder->codec_mutex);
-	return true;
+	return queued_all;
 }
 
 static void *output_thread_func(void *arg)
 {
 	ArtemisChiakiVideoDecoder *decoder = (ArtemisChiakiVideoDecoder *)arg;
+	// Boost output drain thread priority to urgent display (-8) to avoid SurfaceFlinger presentation jitter
+	setpriority(PRIO_PROCESS, 0, -8);
+
+	// Capture codec pointer once; kill_decoder_unlocked() always joins this thread before stopping/deleting codec.
+	AMediaCodec *codec = decoder->codec;
+	if(!codec)
+		return NULL;
+
 	AMediaCodecBufferInfo info;
-
-	while(true)
+	while(!atomic_load_explicit(&decoder->shutdown_output, memory_order_acquire))
 	{
-		chiaki_mutex_lock(&decoder->codec_mutex);
-		bool shutdown = decoder->shutdown_output;
-		AMediaCodec *codec = decoder->codec;
-		chiaki_mutex_unlock(&decoder->codec_mutex);
-
-		if(shutdown || !codec)
-			break;
-
-		ssize_t status = AMediaCodec_dequeueOutputBuffer(codec, &info, 10000);
+		ssize_t status = AMediaCodec_dequeueOutputBuffer(codec, &info, 4000);
 		if(status >= 0)
 		{
-			AMediaCodec_releaseOutputBuffer(codec, (size_t)status, info.size != 0);
+			// Drain any additional already-decoded frames with 0-timeout and discard superseded frames
+			// so a jitter burst never builds persistent 1-3 frame display queue latency.
+			ssize_t newest_idx = status;
+			bool newest_has_data = (info.size != 0);
+			while(!atomic_load_explicit(&decoder->shutdown_output, memory_order_acquire))
+			{
+				AMediaCodecBufferInfo next_info;
+				ssize_t next_status = AMediaCodec_dequeueOutputBuffer(codec, &next_info, 0);
+				if(next_status >= 0)
+				{
+					AMediaCodec_releaseOutputBuffer(codec, (size_t)newest_idx, false);
+					newest_idx = next_status;
+					newest_has_data = (next_info.size != 0);
+				}
+				else
+				{
+					break;
+				}
+			}
+			if(newest_has_data)
+			{
+				int64_t now_ns = monotonic_time_ns();
+				if(now_ns > 0)
+					AMediaCodec_releaseOutputBufferAtTime(codec, (size_t)newest_idx, now_ns);
+				else
+					AMediaCodec_releaseOutputBuffer(codec, (size_t)newest_idx, true);
+			}
+			else
+			{
+				AMediaCodec_releaseOutputBuffer(codec, (size_t)newest_idx, false);
+			}
 		}
 		else if(status == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED)
 		{

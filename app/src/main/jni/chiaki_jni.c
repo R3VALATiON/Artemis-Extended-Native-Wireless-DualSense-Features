@@ -6,6 +6,7 @@
 #include <android/log.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #include <ctype.h>
 #include <unistd.h>
 
@@ -26,14 +27,10 @@
 
 static JavaVM *g_jvm = NULL;
 
-extern void artemis_chiaki_legacy_on_load(void);
-extern void artemis_chiaki_legacy_on_unload(void);
-
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 {
 	(void)reserved;
 	g_jvm = vm;
-	artemis_chiaki_legacy_on_load();
 	return JNI_VERSION_1_6;
 }
 
@@ -41,7 +38,6 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM *vm, void *reserved)
 {
 	(void)vm;
 	(void)reserved;
-	artemis_chiaki_legacy_on_unload();
 	g_jvm = NULL;
 }
 
@@ -124,6 +120,7 @@ typedef struct artemis_chiaki_session_ctx_t
 	ArtemisChiakiVideoDecoder video_decoder;
 	bool video_initialized;
 	void *audio_output;
+	atomic_bool connected;
 
 	jobject callback_obj; // GlobalRef to ChiakiNative.SessionCallback
 	jmethodID mid_on_session_event;
@@ -135,8 +132,6 @@ typedef struct artemis_chiaki_session_ctx_t
 #define ARTEMIS_EVENT_CONNECTED 1
 #define ARTEMIS_EVENT_LOGIN_PIN_REQUEST 2
 #define ARTEMIS_EVENT_QUIT 3
-#define ARTEMIS_EVENT_RUMBLE 4
-#define ARTEMIS_EVENT_REGIST 5
 
 static void call_on_native_log(ArtemisChiakiSessionCtx *ctx, int level, const char *msg)
 {
@@ -162,7 +157,13 @@ static void android_log_ctx_cb(ChiakiLogLevel level, const char *msg, void *user
 {
 	android_log_cb(level, msg, user);
 	ArtemisChiakiSessionCtx *ctx = (ArtemisChiakiSessionCtx *)user;
-	if(ctx && msg && (level == CHIAKI_LOG_INFO || level == CHIAKI_LOG_WARNING || level == CHIAKI_LOG_ERROR))
+	if(!ctx || !msg)
+		return;
+	// Once streaming is live, only forward ERROR logs over JNI so INFO/WARN messages
+	// never stall real-time video/audio threads with AttachCurrentThread/NewStringUTF.
+	bool is_connected = atomic_load_explicit(&ctx->connected, memory_order_acquire);
+	if(level == CHIAKI_LOG_ERROR
+		|| (!is_connected && (level == CHIAKI_LOG_INFO || level == CHIAKI_LOG_WARNING)))
 	{
 		call_on_native_log(ctx, (int)level, msg);
 	}
@@ -182,6 +183,7 @@ static void session_event_cb(ChiakiEvent *event, void *user)
 	switch(event->type)
 	{
 		case CHIAKI_EVENT_CONNECTED:
+			atomic_store_explicit(&ctx->connected, true, memory_order_release);
 			if(ctx->mid_on_session_event)
 				(*env)->CallVoidMethod(env, ctx->callback_obj, ctx->mid_on_session_event,
 					(jint)ARTEMIS_EVENT_CONNECTED, (jint)0, NULL);
@@ -376,7 +378,9 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeCreateAndStartSession)(
 	if(!ctx)
 		return 0;
 
-	chiaki_log_init(&ctx->log, CHIAKI_LOG_ALL & ~CHIAKI_LOG_VERBOSE, android_log_ctx_cb, ctx);
+	atomic_init(&ctx->connected, false);
+	chiaki_log_init(&ctx->log,
+		CHIAKI_LOG_INFO | CHIAKI_LOG_WARNING | CHIAKI_LOG_ERROR, android_log_ctx_cb, ctx);
 	if(!resolve_callback_methods(env, ctx, jcallback))
 	{
 		free_session_ctx(env, ctx);
@@ -536,6 +540,7 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeCreateAndStartSession)(
 	{
 		if(artemis_chiaki_video_decoder_init(&ctx->video_decoder, &ctx->log,
 				(int32_t)ci.video_profile.width, (int32_t)ci.video_profile.height,
+				(int32_t)ci.video_profile.max_fps,
 				ci.video_profile.codec) != CHIAKI_ERR_SUCCESS)
 		{
 			call_on_status(ctx, "Failed to initialize hardware video decoder.");
@@ -549,12 +554,20 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeCreateAndStartSession)(
 		if(ok)
 		{
 			ctx->audio_output = artemis_chiaki_audio_output_new(&ctx->log);
-			chiaki_opus_decoder_init(&ctx->opus_decoder, &ctx->log);
-			ctx->opus_initialized = true;
-			chiaki_opus_decoder_set_cb(&ctx->opus_decoder,
-				artemis_chiaki_audio_output_settings,
-				artemis_chiaki_audio_output_frame,
-				ctx->audio_output);
+			if(!ctx->audio_output)
+			{
+				call_on_status(ctx, "Failed to allocate audio output.");
+				ok = false;
+			}
+			else
+			{
+				chiaki_opus_decoder_init(&ctx->opus_decoder, &ctx->log);
+				ctx->opus_initialized = true;
+				chiaki_opus_decoder_set_cb(&ctx->opus_decoder,
+					artemis_chiaki_audio_output_settings,
+					artemis_chiaki_audio_output_frame,
+					ctx->audio_output);
+			}
 		}
 	}
 
@@ -682,7 +695,7 @@ JNIEXPORT jboolean JNICALL JNI_FN(nativeWakeupLocal)(
 
 	uint64_t credential = (uint64_t)strtoull(reg, NULL, 16);
 	ChiakiLog log;
-	chiaki_log_init(&log, CHIAKI_LOG_ALL & ~CHIAKI_LOG_VERBOSE, NULL, NULL);
+	chiaki_log_init(&log, CHIAKI_LOG_INFO | CHIAKI_LOG_WARNING | CHIAKI_LOG_ERROR, NULL, NULL);
 	ChiakiErrorCode err = chiaki_discovery_wakeup(&log, NULL, host, credential, jps5 == JNI_TRUE);
 	__android_log_print(ANDROID_LOG_INFO, "ArtemisChiaki",
 		"nativeWakeupLocal host=%s ps5=%d err=%s", host, (int)jps5, chiaki_error_string(err));

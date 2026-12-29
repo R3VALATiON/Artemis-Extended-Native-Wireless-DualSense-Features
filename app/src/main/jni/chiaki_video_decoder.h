@@ -6,6 +6,7 @@
 #include <jni.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdatomic.h>
 
 #include <chiaki/common.h>
 #include <chiaki/thread.h>
@@ -21,11 +22,13 @@ typedef struct artemis_chiaki_video_decoder_t
 	AMediaCodec *codec;
 	ANativeWindow *window;
 	uint64_t timestamp_cur;
+	uint64_t frame_duration_us;
 	ChiakiThread output_thread;
 	bool output_thread_started;
-	bool shutdown_output;
+	atomic_bool shutdown_output;
 	int32_t target_width;
 	int32_t target_height;
+	int32_t target_fps;
 	ChiakiCodec target_codec;
 } ArtemisChiakiVideoDecoder;
 
@@ -34,6 +37,7 @@ ChiakiErrorCode artemis_chiaki_video_decoder_init(
 	ChiakiLog *log,
 	int32_t target_width,
 	int32_t target_height,
+	int32_t target_fps,
 	ChiakiCodec codec);
 void artemis_chiaki_video_decoder_fini(ArtemisChiakiVideoDecoder *decoder);
 void artemis_chiaki_video_decoder_set_surface(ArtemisChiakiVideoDecoder *decoder, JNIEnv *env, jobject surface);

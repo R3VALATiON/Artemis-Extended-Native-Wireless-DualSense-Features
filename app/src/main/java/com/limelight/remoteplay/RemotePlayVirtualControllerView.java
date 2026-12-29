@@ -109,12 +109,17 @@ public class RemotePlayVirtualControllerView extends View {
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint symbolPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path symbolPath = new Path();
+    private final RectF dpadHorizRect = new RectF();
+    private final RectF dpadVertRect = new RectF();
+    private final RectF dpadHighlightRect = new RectF();
+    private final float density;
 
     private int lastButtons = -1, lastL2 = -1, lastR2 = -1;
     private int lastLX = 0, lastLY = 0, lastRX = 0, lastRY = 0;
 
     public RemotePlayVirtualControllerView(@NonNull Context context) {
         super(context);
+        this.density = context.getResources().getDisplayMetrics().density;
         setClickable(true);
         setFocusable(false);
 
@@ -171,7 +176,7 @@ public class RemotePlayVirtualControllerView extends View {
     }
 
     private void layoutControls(int w, int h) {
-        float dp = getResources().getDisplayMetrics().density;
+        float dp = density;
         float padX = Math.max(dp * 18f, w * 0.03f);
         float topY = Math.max(dp * 18f, h * 0.06f);
         float bottomY = h - Math.max(dp * 18f, h * 0.055f);
@@ -258,7 +263,7 @@ public class RemotePlayVirtualControllerView extends View {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
-        float dp = getResources().getDisplayMetrics().density;
+        float dp = density;
 
         drawDpad(canvas, dp);
         drawStick(canvas, leftStick, "L", dp);
@@ -280,26 +285,30 @@ public class RemotePlayVirtualControllerView extends View {
         strokePaint.setColor(0x88CFD8E8);
         strokePaint.setStrokeWidth(dp * 1.4f);
 
-        RectF horiz = new RectF(dpadBounds.left, cy - halfW, dpadBounds.right, cy + halfW);
-        RectF vert = new RectF(cx - halfW, dpadBounds.top, cx + halfW, dpadBounds.bottom);
-        canvas.drawRoundRect(horiz, r, r, fillPaint);
-        canvas.drawRoundRect(vert, r, r, fillPaint);
-        canvas.drawRoundRect(horiz, r, r, strokePaint);
-        canvas.drawRoundRect(vert, r, r, strokePaint);
+        dpadHorizRect.set(dpadBounds.left, cy - halfW, dpadBounds.right, cy + halfW);
+        dpadVertRect.set(cx - halfW, dpadBounds.top, cx + halfW, dpadBounds.bottom);
+        canvas.drawRoundRect(dpadHorizRect, r, r, fillPaint);
+        canvas.drawRoundRect(dpadVertRect, r, r, fillPaint);
+        canvas.drawRoundRect(dpadHorizRect, r, r, strokePaint);
+        canvas.drawRoundRect(dpadVertRect, r, r, strokePaint);
 
         // Highlight active direction(s)
         fillPaint.setColor(0xAA7CA7FF);
         if ((dpadMask & ChiakiNative.BUTTON_DPAD_UP) != 0) {
-            canvas.drawRoundRect(new RectF(cx - halfW, dpadBounds.top, cx + halfW, cy - halfW * 0.3f), r, r, fillPaint);
+            dpadHighlightRect.set(cx - halfW, dpadBounds.top, cx + halfW, cy - halfW * 0.3f);
+            canvas.drawRoundRect(dpadHighlightRect, r, r, fillPaint);
         }
         if ((dpadMask & ChiakiNative.BUTTON_DPAD_DOWN) != 0) {
-            canvas.drawRoundRect(new RectF(cx - halfW, cy + halfW * 0.3f, cx + halfW, dpadBounds.bottom), r, r, fillPaint);
+            dpadHighlightRect.set(cx - halfW, cy + halfW * 0.3f, cx + halfW, dpadBounds.bottom);
+            canvas.drawRoundRect(dpadHighlightRect, r, r, fillPaint);
         }
         if ((dpadMask & ChiakiNative.BUTTON_DPAD_LEFT) != 0) {
-            canvas.drawRoundRect(new RectF(dpadBounds.left, cy - halfW, cx - halfW * 0.3f, cy + halfW), r, r, fillPaint);
+            dpadHighlightRect.set(dpadBounds.left, cy - halfW, cx - halfW * 0.3f, cy + halfW);
+            canvas.drawRoundRect(dpadHighlightRect, r, r, fillPaint);
         }
         if ((dpadMask & ChiakiNative.BUTTON_DPAD_RIGHT) != 0) {
-            canvas.drawRoundRect(new RectF(cx + halfW * 0.3f, cy - halfW, dpadBounds.right, cy + halfW), r, r, fillPaint);
+            dpadHighlightRect.set(cx + halfW * 0.3f, cy - halfW, dpadBounds.right, cy + halfW);
+            canvas.drawRoundRect(dpadHighlightRect, r, r, fillPaint);
         }
 
         // Subtle directional chevrons
@@ -380,6 +389,9 @@ public class RemotePlayVirtualControllerView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            requestUnbufferedDispatch(ev);
+        }
         int action = ev.getActionMasked();
         int idx = ev.getActionIndex();
         int pid = ev.getPointerId(idx);
@@ -405,20 +417,29 @@ public class RemotePlayVirtualControllerView extends View {
 
             case MotionEvent.ACTION_MOVE: {
                 int count = ev.getPointerCount();
+                boolean moved = false;
                 for (int i = 0; i < count; i++) {
                     int id = ev.getPointerId(i);
                     float x = ev.getX(i);
                     float y = ev.getY(i);
                     if (id == leftStick.pointerId) {
                         leftStick.update(x, y);
+                        moved = true;
                     } else if (id == rightStick.pointerId) {
                         rightStick.update(x, y);
+                        moved = true;
                     } else if (id == dpadPointerId) {
-                        dpadMask = computeDpadMask(x, y);
+                        int nextMask = computeDpadMask(x, y);
+                        if (nextMask != dpadMask) {
+                            dpadMask = nextMask;
+                            moved = true;
+                        }
                     }
                 }
-                emitState(false);
-                invalidate();
+                if (moved) {
+                    emitState(false);
+                    invalidate();
+                }
                 return true;
             }
 
@@ -429,7 +450,7 @@ public class RemotePlayVirtualControllerView extends View {
                     trackingCenterTap = false;
                     float dx = ev.getX(idx) - tapDownX;
                     float dy = ev.getY(idx) - tapDownY;
-                    float slop = getResources().getDisplayMetrics().density * 18f;
+                    float slop = density * 18f;
                     if (Math.hypot(dx, dy) < slop && (System.currentTimeMillis() - tapDownMs) < 350L) {
                         performClick();
                         if (listener != null) listener.onCenterTapOutsideControls();
@@ -456,7 +477,7 @@ public class RemotePlayVirtualControllerView extends View {
     }
 
     private boolean assignPointerDown(int pid, float x, float y) {
-        float slop = getResources().getDisplayMetrics().density * 8f;
+        float slop = density * 8f;
         // 1. Buttons
         for (ButtonHitbox b : buttons) {
             if (x >= b.rect.left - slop && x <= b.rect.right + slop

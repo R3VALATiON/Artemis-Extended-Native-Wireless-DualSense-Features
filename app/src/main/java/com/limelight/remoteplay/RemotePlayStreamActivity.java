@@ -13,14 +13,18 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.os.CombinedVibration;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -44,6 +48,9 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.limelight.LimeLog;
 import com.limelight.R;
+import com.limelight.dualsense.DirectDualSenseBt;
+import com.limelight.dualsense.DualSenseBridge;
+import com.limelight.dualsense.DualSenseWiredOutput;
 import com.limelight.psn.PsnTokenProvider;
 
 /**
@@ -102,15 +109,20 @@ public class RemotePlayStreamActivity extends AppCompatActivity
     private int streamCodec = ChiakiNative.CODEC_H265;
 
     private volatile long sessionHandle = 0L;
+    private final Object nativeHandleLock = new Object();
     private volatile boolean surfaceReady = false;
     private volatile boolean stopping = false;
     private volatile String lastNativeStatus = null;
+    private volatile boolean statusOverlayVisible = true;
     private boolean localAutoRegistStage = false;
     private boolean hudVisible = false;
     private int aspectMode = ASPECT_FIT;
     private boolean streamConnected = false;
+    @Nullable private Surface lastBoundSurface = null;
     @Nullable private Boolean virtualControlsManualOverride = null; // null = auto (on when no hardware controller)
     @Nullable private InputManager inputManager;
+    private int activeGamepadDeviceId = -1;
+    private static volatile Boolean sHasHardwareHevc = null;
 
     // Live hardware controller state
     private int controllerButtons = 0;
@@ -129,6 +141,15 @@ public class RemotePlayStreamActivity extends AppCompatActivity
     private int virtualLeftY = 0;
     private int virtualRightX = 0;
     private int virtualRightY = 0;
+
+    // Last state pushed over JNI to avoid duplicate transitions & mutex contention
+    private int lastSentButtons = -1;
+    private int lastSentL2 = -1;
+    private int lastSentR2 = -1;
+    private int lastSentLX = 0;
+    private int lastSentLY = 0;
+    private int lastSentRX = 0;
+    private int lastSentRY = 0;
 
     // Views
     private FrameLayout rootLayout;
@@ -182,6 +203,16 @@ public class RemotePlayStreamActivity extends AppCompatActivity
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && pm.isSustainedPerformanceModeSupported()) {
+                getWindow().setSustainedPerformanceMode(true);
+            }
+        }
+        try {
+            DualSenseWiredOutput.initialize(getApplicationContext());
+        } catch (Throwable ignored) {
+        }
 
         tokenProvider = new PsnTokenProvider(this);
         consoleStore = new RegisteredConsoleStore(this);
@@ -272,6 +303,18 @@ public class RemotePlayStreamActivity extends AppCompatActivity
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Request unbuffered input dispatch on Android 11+ (API 30+) to eliminate up to 1 frame (16 ms)
+        // of Choreographer VSync batching on touch and gamepad joystick/button events.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            int unbufferedMask = InputDevice.SOURCE_CLASS_BUTTON
+                    | InputDevice.SOURCE_CLASS_JOYSTICK
+                    | InputDevice.SOURCE_CLASS_POINTER
+                    | InputDevice.SOURCE_CLASS_POSITION
+                    | InputDevice.SOURCE_CLASS_TRACKBALL;
+            root.requestUnbufferedDispatch(unbufferedMask);
+            virtualControllerView.requestUnbufferedDispatch(unbufferedMask);
+        }
+
         // Top floating HUD bar (toggled on tap)
         hudBar = new LinearLayout(this);
         hudBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -300,8 +343,9 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         hudBar.addView(touchControlsButton, touchLp);
 
         MaterialButton psBtn = makeHudButton("PS Home", v -> {
-            long h = sessionHandle;
-            if (h != 0L) ChiakiNative.nativeGoHome(h);
+            synchronized (nativeHandleLock) {
+                if (sessionHandle != 0L) ChiakiNative.nativeGoHome(sessionHandle);
+            }
         });
         LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -643,13 +687,14 @@ public class RemotePlayStreamActivity extends AppCompatActivity
             }
 
             sessionHandle = handle;
+            resetLastSentControllerState();
             main.post(() -> {
                 if (stopping || isFinishing()) {
                     destroySessionAsync();
                     return;
                 }
                 if (surfaceReady && surfaceView != null && !autoRegistOnly) {
-                    ChiakiNative.nativeSetSurface(handle, surfaceView.getHolder().getSurface());
+                    bindSurfaceIfChanged(surfaceView.getHolder().getSurface());
                 }
             });
         }, "chiaki-start").start();
@@ -679,14 +724,19 @@ public class RemotePlayStreamActivity extends AppCompatActivity
     }
 
     private void destroySessionAsync() {
-        final long handle = sessionHandle;
-        sessionHandle = 0L;
+        final long handle;
+        synchronized (nativeHandleLock) {
+            handle = sessionHandle;
+            sessionHandle = 0L;
+            lastBoundSurface = null;
+        }
         if (handle != 0L) {
             new Thread(() -> ChiakiNative.nativeStopAndDestroySession(handle), "chiaki-stop").start();
         }
     }
 
     private void updateStatus(String headline, String detail) {
+        statusOverlayVisible = true;
         main.post(() -> {
             if (statusOverlay != null) statusOverlay.setVisibility(View.VISIBLE);
             if (statusSpinner != null) statusSpinner.setVisibility(View.VISIBLE);
@@ -696,6 +746,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
     }
 
     private void showFatalError(String message) {
+        statusOverlayVisible = true;
         main.post(() -> {
             if (isFinishing()) return;
             if (statusSpinner != null) statusSpinner.setVisibility(View.GONE);
@@ -705,6 +756,36 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         });
     }
 
+    private void applySurfaceFrameRate(@Nullable Surface surface) {
+        if (surface == null || !surface.isValid()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                surface.setFrameRate((float) streamFps,
+                        Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        Surface.CHANGE_FRAME_RATE_ALWAYS);
+            } catch (Throwable ignored) {
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                surface.setFrameRate((float) streamFps,
+                        Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void bindSurfaceIfChanged(@Nullable Surface surface) {
+        synchronized (nativeHandleLock) {
+            if (sessionHandle == 0L || localAutoRegistStage) return;
+            if (surface == lastBoundSurface) return;
+            lastBoundSurface = surface;
+            if (surface != null) {
+                applySurfaceFrameRate(surface);
+            }
+            ChiakiNative.nativeSetSurface(sessionHandle, surface);
+        }
+    }
+
     /* ------------------------------------------------------------------ */
     /* SurfaceHolder.Callback                                             */
     /* ------------------------------------------------------------------ */
@@ -712,26 +793,23 @@ public class RemotePlayStreamActivity extends AppCompatActivity
     @Override
     public void surfaceCreated(@NonNull SurfaceHolder holder) {
         surfaceReady = true;
-        long h = sessionHandle;
-        if (h != 0L && !localAutoRegistStage) {
-            ChiakiNative.nativeSetSurface(h, holder.getSurface());
-        }
+        bindSurfaceIfChanged(holder.getSurface());
     }
 
     @Override
     public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height) {
-        long h = sessionHandle;
-        if (h != 0L && !localAutoRegistStage) {
-            ChiakiNative.nativeSetSurface(h, holder.getSurface());
-        }
+        // Avoid tearing down/re-attaching AMediaCodec if only SurfaceView layout bounds changed
+        bindSurfaceIfChanged(holder.getSurface());
     }
 
     @Override
     public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
         surfaceReady = false;
-        long h = sessionHandle;
-        if (h != 0L) {
-            ChiakiNative.nativeSetSurface(h, null);
+        synchronized (nativeHandleLock) {
+            lastBoundSurface = null;
+            if (sessionHandle != 0L) {
+                ChiakiNative.nativeSetSurface(sessionHandle, null);
+            }
         }
     }
 
@@ -746,14 +824,19 @@ public class RemotePlayStreamActivity extends AppCompatActivity
             switch (eventType) {
                 case ChiakiNative.EVENT_CONNECTED:
                     streamConnected = true;
+                    statusOverlayVisible = false;
                     statusOverlay.setVisibility(View.GONE);
                     hudBar.setVisibility(View.GONE);
                     hudVisible = false;
                     applyVideoAspectLayout();
                     updateVirtualControllerVisibility();
-                    if (surfaceReady && surfaceView != null && sessionHandle != 0L) {
-                        ChiakiNative.nativeSetSurface(sessionHandle, surfaceView.getHolder().getSurface());
-                        ChiakiNative.nativeRequestIdr(sessionHandle);
+                    if (surfaceReady && surfaceView != null) {
+                        bindSurfaceIfChanged(surfaceView.getHolder().getSurface());
+                        synchronized (nativeHandleLock) {
+                            if (sessionHandle != 0L) {
+                                ChiakiNative.nativeRequestIdr(sessionHandle);
+                            }
+                        }
                     }
                     Toast.makeText(this, "Connected to " + consoleName, Toast.LENGTH_SHORT).show();
                     break;
@@ -826,8 +909,60 @@ public class RemotePlayStreamActivity extends AppCompatActivity
 
     @Override
     public void onRumble(int left, int right) {
+        int clampedLeft = Math.max(0, Math.min(255, left));
+        int clampedRight = Math.max(0, Math.min(255, right));
+        short low16 = (short) ((clampedLeft << 8) | clampedLeft);
+        short high16 = (short) ((clampedRight << 8) | clampedRight);
+
+        // 1. Prefer physical DualSense rumble routes (USB HCI Bridge -> Direct BT -> Wired USB)
+        boolean routed = false;
+        try {
+            if (DualSenseBridge.getControllerConnected()) {
+                routed = DualSenseBridge.sendRumble(low16, high16);
+            }
+            if (!routed && DirectDualSenseBt.isConnected(this)) {
+                routed = DirectDualSenseBt.sendRumble(this, low16, high16);
+            }
+            if (!routed && DualSenseWiredOutput.hasConnectedDevice()) {
+                routed = DualSenseWiredOutput.sendRumble(low16, high16);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (routed) return;
+
+        // 2. Android 12+ physical gamepad VibratorManager (dual-motor)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activeGamepadDeviceId >= 0) {
+            InputDevice dev = InputDevice.getDevice(activeGamepadDeviceId);
+            if (dev != null) {
+                VibratorManager vm = dev.getVibratorManager();
+                int[] ids = vm.getVibratorIds();
+                if (ids.length > 0) {
+                    if (clampedLeft == 0 && clampedRight == 0) {
+                        vm.cancel();
+                    } else {
+                        CombinedVibration.ParallelCombination combo = CombinedVibration.startParallel();
+                        for (int i = 0; i < ids.length; i++) {
+                            int amp = (i == 0) ? clampedLeft : clampedRight;
+                            if (amp > 0) {
+                                combo.addVibrator(ids[i], VibrationEffect.createOneShot(120, amp));
+                            }
+                        }
+                        if (clampedLeft > 0 || clampedRight > 0) {
+                            vm.vibrate(combo.combine());
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+
+        // 3. Fallback: phone/tablet vibrator
         if (vibrator == null || !vibrator.hasVibrator()) return;
-        int strength = Math.max(left, right);
+        int strength = Math.max(clampedLeft, clampedRight);
+        if (strength == 0) {
+            vibrator.cancel();
+            return;
+        }
         if (strength < 8) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             vibrator.vibrate(VibrationEffect.createOneShot(45, Math.min(255, Math.max(1, strength))));
@@ -842,12 +977,12 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         if (level >= 8 || message.contains("failed") || message.contains("Failed") || message.contains("HTTP code")) {
             lastNativeStatus = message;
         }
-        if (statusOverlay != null && statusOverlay.getVisibility() == View.VISIBLE) {
+        if (statusOverlayVisible) {
             if (message.contains("holepunch") || message.contains("RUDP") || message.contains("regist")
                     || message.contains("Senkusha") || message.contains("Wakeup") || message.contains("session")
                     || message.contains("HTTP code") || message.contains("failed") || message.contains("Failed")) {
                 main.post(() -> {
-                    if (statusDetail != null && statusOverlay.getVisibility() == View.VISIBLE) {
+                    if (statusDetail != null && statusOverlay != null && statusOverlay.getVisibility() == View.VISIBLE) {
                         statusDetail.setText(message.length() > 140 ? message.substring(0, 140) + "…" : message);
                     }
                 });
@@ -866,9 +1001,10 @@ public class RemotePlayStreamActivity extends AppCompatActivity
                 .setCancelable(false)
                 .setPositiveButton("Submit", (d, w) -> {
                     String pin = input.getText() != null ? input.getText().toString().trim() : "";
-                    long h = sessionHandle;
-                    if (h != 0L && !pin.isEmpty()) {
-                        ChiakiNative.nativeSetLoginPin(h, pin);
+                    synchronized (nativeHandleLock) {
+                        if (sessionHandle != 0L && !pin.isEmpty()) {
+                            ChiakiNative.nativeSetLoginPin(sessionHandle, pin);
+                        }
                     }
                 })
                 .setNegativeButton("Disconnect", (d, w) -> finish())
@@ -897,6 +1033,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
             case KeyEvent.KEYCODE_BUTTON_START: return ChiakiNative.BUTTON_OPTIONS;
             case KeyEvent.KEYCODE_BUTTON_SELECT: return ChiakiNative.BUTTON_SHARE;
             case KeyEvent.KEYCODE_BUTTON_MODE: return ChiakiNative.BUTTON_PS;
+            case KeyEvent.KEYCODE_BUTTON_1: return ChiakiNative.BUTTON_TOUCHPAD;
             case KeyEvent.KEYCODE_DPAD_UP: return ChiakiNative.BUTTON_DPAD_UP;
             case KeyEvent.KEYCODE_DPAD_DOWN: return ChiakiNative.BUTTON_DPAD_DOWN;
             case KeyEvent.KEYCODE_DPAD_LEFT: return ChiakiNative.BUTTON_DPAD_LEFT;
@@ -905,18 +1042,42 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         }
     }
 
+    private void resetLastSentControllerState() {
+        lastSentButtons = -1;
+        lastSentL2 = -1;
+        lastSentR2 = -1;
+        lastSentLX = 0;
+        lastSentLY = 0;
+        lastSentRX = 0;
+        lastSentRY = 0;
+    }
+
     private void pushControllerState() {
-        long h = sessionHandle;
-        if (h != 0L) {
-            int mergedButtons = controllerButtons | virtualButtons;
-            int mergedL2 = Math.max(controllerL2, virtualL2);
-            int mergedR2 = Math.max(controllerR2, virtualR2);
-            int mergedLX = Math.abs(controllerLeftX) >= Math.abs(virtualLeftX) ? controllerLeftX : virtualLeftX;
-            int mergedLY = Math.abs(controllerLeftY) >= Math.abs(virtualLeftY) ? controllerLeftY : virtualLeftY;
-            int mergedRX = Math.abs(controllerRightX) >= Math.abs(virtualRightX) ? controllerRightX : virtualRightX;
-            int mergedRY = Math.abs(controllerRightY) >= Math.abs(virtualRightY) ? controllerRightY : virtualRightY;
+        int mergedButtons = controllerButtons | virtualButtons;
+        int mergedL2 = Math.max(controllerL2, virtualL2);
+        int mergedR2 = Math.max(controllerR2, virtualR2);
+        int mergedLX = Math.abs(controllerLeftX) >= Math.abs(virtualLeftX) ? controllerLeftX : virtualLeftX;
+        int mergedLY = Math.abs(controllerLeftY) >= Math.abs(virtualLeftY) ? controllerLeftY : virtualLeftY;
+        int mergedRX = Math.abs(controllerRightX) >= Math.abs(virtualRightX) ? controllerRightX : virtualRightX;
+        int mergedRY = Math.abs(controllerRightY) >= Math.abs(virtualRightY) ? controllerRightY : virtualRightY;
+
+        if (mergedButtons == lastSentButtons
+                && mergedL2 == lastSentL2 && mergedR2 == lastSentR2
+                && mergedLX == lastSentLX && mergedLY == lastSentLY
+                && mergedRX == lastSentRX && mergedRY == lastSentRY) {
+            return;
+        }
+        synchronized (nativeHandleLock) {
+            if (sessionHandle == 0L) return;
+            lastSentButtons = mergedButtons;
+            lastSentL2 = mergedL2;
+            lastSentR2 = mergedR2;
+            lastSentLX = mergedLX;
+            lastSentLY = mergedLY;
+            lastSentRX = mergedRX;
+            lastSentRY = mergedRY;
             ChiakiNative.nativeSetControllerState(
-                    h,
+                    sessionHandle,
                     mergedButtons,
                     mergedL2,
                     mergedR2,
@@ -927,9 +1088,22 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         }
     }
 
+    private static boolean deviceHasAnalogTrigger(@Nullable InputDevice dev, int primaryAxis, int secondaryAxis) {
+        if (dev == null) return false;
+        return dev.getMotionRange(primaryAxis, InputDevice.SOURCE_JOYSTICK) != null
+                || dev.getMotionRange(secondaryAxis, InputDevice.SOURCE_JOYSTICK) != null
+                || dev.getMotionRange(primaryAxis) != null
+                || dev.getMotionRange(secondaryAxis) != null;
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (isGamepadEvent(event.getSource())) {
+            activeGamepadDeviceId = event.getDeviceId();
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0) {
+                // Ignore key auto-repeats so holding a button never floods JNI / mutexes
+                return true;
+            }
             int bit = mapKeyCodeToChiakiButton(event.getKeyCode());
             if (bit != 0) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
@@ -943,13 +1117,18 @@ public class RemotePlayStreamActivity extends AppCompatActivity
                 }
             }
             if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_L2) {
-                controllerL2 = event.getAction() == KeyEvent.ACTION_DOWN ? 255 : 0;
-                pushControllerState();
+                // Only use digital L2 key fallback if the controller lacks analog trigger axes
+                if (!deviceHasAnalogTrigger(event.getDevice(), MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)) {
+                    controllerL2 = event.getAction() == KeyEvent.ACTION_DOWN ? 255 : 0;
+                    pushControllerState();
+                }
                 return true;
             }
             if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_R2) {
-                controllerR2 = event.getAction() == KeyEvent.ACTION_DOWN ? 255 : 0;
-                pushControllerState();
+                if (!deviceHasAnalogTrigger(event.getDevice(), MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)) {
+                    controllerR2 = event.getAction() == KeyEvent.ACTION_DOWN ? 255 : 0;
+                    pushControllerState();
+                }
                 return true;
             }
         }
@@ -959,8 +1138,12 @@ public class RemotePlayStreamActivity extends AppCompatActivity
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         if (isGamepadEvent(ev.getSource()) && ev.getAction() == MotionEvent.ACTION_MOVE) {
-            controllerLeftX = floatAxisToInt16(ev.getAxisValue(MotionEvent.AXIS_X));
-            controllerLeftY = floatAxisToInt16(ev.getAxisValue(MotionEvent.AXIS_Y));
+            activeGamepadDeviceId = ev.getDeviceId();
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && rootLayout != null) {
+                rootLayout.requestUnbufferedDispatch(ev);
+            }
+            float lx = ev.getAxisValue(MotionEvent.AXIS_X);
+            float ly = ev.getAxisValue(MotionEvent.AXIS_Y);
             float rx = ev.getAxisValue(MotionEvent.AXIS_Z);
             float ry = ev.getAxisValue(MotionEvent.AXIS_RZ);
             if (Math.abs(rx) < 0.01f && Math.abs(ev.getAxisValue(MotionEvent.AXIS_RX)) > 0.01f) {
@@ -969,8 +1152,9 @@ public class RemotePlayStreamActivity extends AppCompatActivity
             if (Math.abs(ry) < 0.01f && Math.abs(ev.getAxisValue(MotionEvent.AXIS_RY)) > 0.01f) {
                 ry = ev.getAxisValue(MotionEvent.AXIS_RY);
             }
-            controllerRightX = floatAxisToInt16(rx);
-            controllerRightY = floatAxisToInt16(ry);
+            // Radial deadzone with smooth linear rescaling for precise micro-aim
+            applyRadialStick(lx, ly, true);
+            applyRadialStick(rx, ry, false);
 
             float l2 = Math.max(ev.getAxisValue(MotionEvent.AXIS_LTRIGGER), ev.getAxisValue(MotionEvent.AXIS_BRAKE));
             float r2 = Math.max(ev.getAxisValue(MotionEvent.AXIS_RTRIGGER), ev.getAxisValue(MotionEvent.AXIS_GAS));
@@ -992,17 +1176,44 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    private static int floatAxisToInt16(float value) {
-        if (Math.abs(value) < 0.06f) return 0;
-        float clamped = Math.max(-1f, Math.min(1f, value));
-        return Math.round(clamped * 32767f);
+    private void applyRadialStick(float x, float y, boolean left) {
+        final float deadzone = 0.05f;
+        float mag = (float) Math.hypot(x, y);
+        int ix;
+        int iy;
+        if (mag < deadzone) {
+            ix = 0;
+            iy = 0;
+        } else {
+            float scaledMag = Math.min(1f, (mag - deadzone) / (1f - deadzone));
+            float scale = scaledMag / mag;
+            float nx = Math.max(-1f, Math.min(1f, x * scale));
+            float ny = Math.max(-1f, Math.min(1f, y * scale));
+            ix = Math.round(nx * 32767f);
+            iy = Math.round(ny * 32767f);
+        }
+        if (left) {
+            controllerLeftX = ix;
+            controllerLeftY = iy;
+        } else {
+            controllerRightX = ix;
+            controllerRightY = iy;
+        }
     }
 
     @Override
     protected void onDestroy() {
         stopping = true;
+        main.removeCallbacksAndMessages(null);
         if (inputManager != null) {
             inputManager.unregisterInputDeviceListener(this);
+        }
+        try {
+            if (vibrator != null) vibrator.cancel();
+            if (DualSenseBridge.getControllerConnected()) DualSenseBridge.sendRumble((short) 0, (short) 0);
+            if (DirectDualSenseBt.isConnected(this)) DirectDualSenseBt.sendRumble(this, (short) 0, (short) 0);
+            if (DualSenseWiredOutput.hasConnectedDevice()) DualSenseWiredOutput.sendRumble((short) 0, (short) 0);
+        } catch (Throwable ignored) {
         }
         destroySessionAsync();
         super.onDestroy();
@@ -1018,6 +1229,8 @@ public class RemotePlayStreamActivity extends AppCompatActivity
      * back to H.264 so Remote Play remains smooth and compatible.
      */
     private static boolean hasHardwareHevcDecoder() {
+        Boolean cached = sHasHardwareHevc;
+        if (cached != null) return cached;
         try {
             MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
             for (MediaCodecInfo info : list.getCodecInfos()) {
@@ -1032,12 +1245,14 @@ public class RemotePlayStreamActivity extends AppCompatActivity
                 if (isSoftware) continue;
                 for (String type : info.getSupportedTypes()) {
                     if ("video/hevc".equalsIgnoreCase(type)) {
+                        sHasHardwareHevc = Boolean.TRUE;
                         return true;
                     }
                 }
             }
         } catch (Throwable ignored) {
         }
+        sHasHardwareHevc = Boolean.FALSE;
         return false;
     }
 }

@@ -153,6 +153,9 @@ object DualSenseWiredOutput {
     @JvmStatic fun isDirectDualSense(vendorId: Int, productId: Int): Boolean =
         vendorId == SONY_VENDOR_ID && productId in PRODUCT_IDS
 
+    @JvmStatic fun hasConnectedDevice(): Boolean =
+        initialized && findDevice() != null
+
     @JvmStatic fun sendRumble(lowFrequency: Short, highFrequency: Short): Boolean = update {
         it.copy(leftRumble = (lowFrequency.toInt() ushr 8) and 0xff,
             rightRumble = (highFrequency.toInt() ushr 8) and 0xff)
