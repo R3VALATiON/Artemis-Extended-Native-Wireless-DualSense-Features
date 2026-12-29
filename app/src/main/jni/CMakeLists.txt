@@ -105,15 +105,24 @@ if(PRODUCT_FLAVOR STREQUAL "root")
 endif()
 
 # ------------------------------------------------------------------
-# Chiaki-NG native library stub (Remote Play / PSN holepunch integration)
-# Provides safe JNI entry points for RemotePlayInternetActivity while
-# full chiaki-ng native streaming/holepunch integration is wired in.
+# Chiaki-NG native library (Local PIN Registration + PSN stubs)
+# Provides real Chiaki-NG local PIN registration (UDP 9295 probe +
+# TCP 9295 RPCrypt encrypted registration) linked against prebuilt
+# OpenSSL libcrypto, plus safe JNI stubs for RemotePlayInternetActivity.
 # ------------------------------------------------------------------
 add_library(chiaki-jni SHARED
+    chiaki_rpcrypt.c
     chiaki_jni_wrapper.c
 )
 
+target_include_directories(chiaki-jni PRIVATE
+    moonlight-core/openssl/include
+)
+
 target_link_libraries(chiaki-jni
+    libcrypto
     log
     android
 )
+
+set_target_properties(chiaki-jni PROPERTIES LINK_FLAGS "-Wl,--exclude-libs,ALL")

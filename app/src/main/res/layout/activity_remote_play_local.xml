@@ -55,7 +55,7 @@
                         android:id="@+id/remoteplay_local_title"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Remote Play (LAN)"
+                        android:text="@string/remoteplay_local_heading"
                         android:textAppearance="@style/TextAppearance.Artemis.HeadlineSmall"
                         android:textColor="?attr/colorOnSurface" />
 
@@ -80,7 +80,7 @@
                     android:paddingTop="6dp"
                     android:paddingEnd="12dp"
                     android:paddingBottom="6dp"
-                    android:text="Scanning"
+                    android:text="@string/remoteplay_local_badge_scanning"
                     android:textColor="?attr/colorOnSurface"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -111,7 +111,7 @@
                         android:id="@+id/remoteplay_psn_status_title"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="PlayStation Network"
+                        android:text="@string/remoteplay_psn_banner_signed_out_title"
                         android:textAppearance="@style/TextAppearance.Artemis.TitleMedium"
                         android:textColor="?attr/colorOnSurface" />
 
@@ -120,7 +120,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Not signed in yet"
+                        android:text="@string/remoteplay_psn_banner_signed_out_subtitle"
                         android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
                         android:textColor="?attr/colorOnSurfaceVariant" />
                 </LinearLayout>
@@ -134,7 +134,7 @@
                     android:text="@string/internet_remote_play_sign_in_psn" />
             </LinearLayout>
 
-            <!-- Discovered Consoles Card -->
+            <!-- Saved & Discovered Consoles Card -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -160,7 +160,7 @@
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Discovered consoles"
+                            android:text="@string/remoteplay_local_consoles_heading"
                             android:textAppearance="@style/TextAppearance.Artemis.SectionHeader" />
 
                         <TextView
@@ -168,7 +168,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Looking for PS5 and PS4 consoles on your Wi-Fi network"
+                            android:text="@string/remoteplay_local_scanning_status"
                             android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
                             android:textColor="?attr/colorOnSurfaceVariant" />
                     </LinearLayout>
@@ -179,7 +179,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:minHeight="@dimen/m3_touch_target_min"
-                        android:text="Rescan" />
+                        android:text="@string/remoteplay_local_rescan" />
                 </LinearLayout>
 
                 <ProgressBar
@@ -194,7 +194,7 @@
                 <ListView
                     android:id="@+id/hosts_list"
                     android:layout_width="match_parent"
-                    android:layout_height="220dp"
+                    android:layout_height="wrap_content"
                     android:cacheColorHint="@android:color/transparent"
                     android:clipToPadding="false"
                     android:divider="@android:color/transparent"
@@ -231,7 +231,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Manual console address"
+                    android:text="@string/remoteplay_local_manual_heading"
                     android:textAppearance="@style/TextAppearance.Artemis.SectionHeader" />
 
                 <TextView
@@ -239,7 +239,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
                     android:layout_marginBottom="12dp"
-                    android:text="If your console does not appear automatically, enter its local IP address or hostname."
+                    android:text="@string/remoteplay_local_manual_subtitle"
                     android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -275,7 +275,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:minHeight="@dimen/m3_touch_target_min"
-                        android:text="@string/internet_remote_play_connect" />
+                        android:text="@string/remoteplay_local_manual_action" />
                 </LinearLayout>
             </LinearLayout>
 

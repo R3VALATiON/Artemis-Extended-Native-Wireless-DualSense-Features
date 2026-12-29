@@ -6,21 +6,22 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -35,30 +36,27 @@ import androidx.core.view.WindowInsetsCompat;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.limelight.psn.PsnLoginActivity;
 import com.limelight.psn.PsnTokenProvider;
+import com.limelight.remoteplay.RemotePlayLocalActivity;
 import com.limelight.utils.UiHelper;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
 /**
- * Internet Remote Play via PSN.
+ * Internet Remote Play via PlayStation Network (Chiaki-NG architecture).
  *
- * <p>Orchestrates PSN authentication and Internet Remote Play registration:
- * <ol>
- *   <li>Authenticate with Sony PSN via {@link PsnTokenProvider} using the system browser
- *       (Chrome, Brave, etc.) with Sony's registered redirect URI
- *       ({@code com.scee.psxandroid.scecompcall://redirect}) so Passkeys and password managers work.
- *       If the official PS App intercepts the scheme or the browser stops on the redirect page,
- *       users can also paste the redirect URL directly.</li>
- *   <li>Exchange the authorization code for PSN access &amp; refresh JWT tokens and store them in
- *       {@link PsnTokenProvider} ({@code artemis_psn_tokens}, shared with
- *       {@link com.limelight.remoteplay.RemotePlayLocalActivity}).</li>
- *   <li>Invoke native Chiaki-NG JNI entry points ({@code chiaki-jni}) for PSN holepunch
- *       registration and session lifecycle.</li>
- * </ol>
+ * <p>Uses your signed-in PlayStation Network account ({@link PsnTokenProvider}) and Sony's
+ * cloud-assisted console lookup ({@link PsnTokenProvider#fetchPsnConsolesAsync}) rather than an
+ * 8-digit LAN link code. Eight-digit console linking lives in {@link RemotePlayLocalActivity}.
  */
 public class RemotePlayInternetActivity extends AppCompatActivity
-        implements PsnTokenProvider.PsnAuthListener
+        implements PsnTokenProvider.PsnAuthListener, PsnTokenProvider.PsnConsolesListener
 {
     private static final String TAG = "RemotePlayInternet";
+    private static final int REQ_PSN_LOGIN = 4201;
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -73,8 +71,6 @@ public class RemotePlayInternetActivity extends AppCompatActivity
     private int colorOnPrimaryContainer;
     private int colorSecondaryContainer;
     private int colorOnSecondaryContainer;
-    private int colorTertiaryContainer;
-    private int colorOnTertiaryContainer;
     private int colorOnSurface;
     private int colorOnSurfaceVariant;
     private int colorOutlineVariant;
@@ -84,16 +80,17 @@ public class RemotePlayInternetActivity extends AppCompatActivity
     private int colorSuccess;
     private int colorSuccessContainer;
     private int colorOnSuccessContainer;
+    private int colorWarningContainer;
+    private int colorOnWarningContainer;
+    private int colorRipple;
 
-    // PSN auth
+    // PSN auth & cloud consoles
     private PsnTokenProvider tokenProvider;
     private boolean hasValidToken = false;
-
-    // Registration results (from Chiaki regist.c PSN path).
-    private byte[] registKey;        // RP-RegistKey -> rp_regist_key (RPCrypt 'morning' key)
-    private byte[] rpKey;            // RP-Key
-    private byte[] serverMac;        // PS5-Mac
-    private String serverNickname;   // PS5-Nickname
+    private boolean authBusy = false;
+    private boolean fetchingConsoles = false;
+    @Nullable private String consolesErrorMessage = null;
+    private final List<PsnTokenProvider.PsnConsoleDevice> psnConsoles = new ArrayList<>();
 
     // UI
     private LinearLayout root;
@@ -101,23 +98,26 @@ public class RemotePlayInternetActivity extends AppCompatActivity
     private TextView headerStatusChip;
     private TextView statusTitle;
     private TextView statusDetails;
-    private TextView logView;
-    private ScrollView logScrollView;
-    private EditText pinInput;
-    private Button authButton;
-    private Button pasteRedirectButton;
-    private Button signOutButton;
-    private Button registerButton;
-    private Button connectButton;
-    private Button disconnectButton;
+    private TextView accountMetaView;
+    private MaterialButton authButton;
+    private MaterialButton openBrowserButton;
+    private MaterialButton pasteRedirectButton;
+    private MaterialButton signOutButton;
+
     private LinearLayout errorPanel;
     private TextView errorTitle;
     private TextView errorMessage;
-    private Button errorSignInButton;
-    private Button errorCancelButton;
+    private MaterialButton errorSignInButton;
+    private MaterialButton errorCancelButton;
 
-    private enum State { IDLE, AUTHENTICATING, REGISTERING, CONNECTING, STREAMING, ERROR }
-    private State state = State.IDLE;
+    private MaterialButton refreshConsolesButton;
+    private ProgressBar consolesProgressBar;
+    private LinearLayout consolesListContainer;
+    private TextView consolesStateText;
+    private MaterialButton consolesRetryButton;
+
+    private TextView logView;
+    private ScrollView logScrollView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState)
@@ -136,14 +136,14 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         }
         catch (Exception e)
         {
-            setError("Failed to initialise PSN token provider: " + e.getMessage());
+            setError("Failed to initialize PSN token provider: " + e.getMessage());
         }
 
         // Handle OAuth redirect if this activity was launched from the system browser.
         boolean handledRedirect = handleIntentRedirect(getIntent());
         if (!handledRedirect)
         {
-            refresh();
+            refreshSessionState();
         }
     }
 
@@ -163,47 +163,95 @@ public class RemotePlayInternetActivity extends AppCompatActivity
     }
 
     @Override
-    protected void onDestroy()
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data)
     {
-        if (nativeAvailable && state == State.STREAMING)
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PSN_LOGIN)
         {
-            stopSessionNative();
+            authBusy = false;
+            if (resultCode == RESULT_OK)
+            {
+                hideError();
+                hasValidToken = tokenProvider != null && tokenProvider.hasStoredCredentials();
+                String onlineId = data != null
+                        ? data.getStringExtra(PsnLoginActivity.EXTRA_ONLINE_ID)
+                        : (tokenProvider != null ? tokenProvider.getCachedOnlineId() : null);
+                log("PSN sign-in completed"
+                        + (!TextUtils.isEmpty(onlineId) ? " (" + onlineId + ")" : "")
+                        + ".");
+                updateAccountCard();
+                fetchConsolesFromPsn();
+            }
+            else
+            {
+                updateAccountCard();
+            }
         }
-        super.onDestroy();
     }
 
     /* ---------------------------------------------------------------- */
-    /* PSN redirect handling (system browser OAuth flow + paste fallback) */
+    /* PSN sign-in & redirect handling                                  */
     /* ---------------------------------------------------------------- */
 
-    private boolean handleIntentRedirect(Intent intent)
+    @SuppressWarnings("deprecation")
+    private void startInAppPsnLogin()
+    {
+        hideError();
+        log("Opening in-app PlayStation Network sign-in.");
+        startActivityForResult(new Intent(this, PsnLoginActivity.class), REQ_PSN_LOGIN);
+    }
+
+    private void openPsnInSystemBrowser()
+    {
+        hideError();
+        String authorizeUrl = PsnTokenProvider.buildBrowserAuthorizeUrl();
+        Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(authorizeUrl));
+        try
+        {
+            startActivity(browserIntent);
+            log("Opened PlayStation Network sign-in in the system browser.");
+            statusTitle.setText("Waiting for browser sign-in");
+            statusTitle.setTextColor(colorOnSurface);
+            statusDetails.setText("Finish signing in in your browser, then copy the redirect URL and tap Paste redirect URL.");
+        }
+        catch (ActivityNotFoundException e)
+        {
+            setError("No browser app found to open PlayStation Network sign-in.");
+        }
+    }
+
+    private boolean handleIntentRedirect(@Nullable Intent intent)
     {
         if (intent == null) return false;
         Uri data = intent.getData();
         if (data == null) return false;
 
+        String rawUrl = data.toString();
         String scheme = data.getScheme();
         String host = data.getHost();
+        boolean isRemotePlayRedirect = "https".equalsIgnoreCase(scheme)
+                && "remoteplay.dl.playstation.net".equalsIgnoreCase(host);
         boolean isSonyRedirect = "com.scee.psxandroid.scecompcall".equals(scheme)
                 && "redirect".equals(host);
         boolean isLegacyRedirect = "com.r3valation.artemis.dualsense".equals(scheme)
                 && "psn-redirect".equals(host);
 
-        if (!isSonyRedirect && !isLegacyRedirect)
+        if (!isRemotePlayRedirect && !isSonyRedirect && !isLegacyRedirect)
         {
             return false;
         }
 
         String error = data.getQueryParameter("error");
-        if (error != null && !error.isEmpty())
+        if (!TextUtils.isEmpty(error))
         {
             String desc = data.getQueryParameter("error_description");
-            setError("PSN authorization failed: " + error + (desc != null ? " (" + desc + ")" : ""));
+            setError("PSN authorization failed: " + error + (!TextUtils.isEmpty(desc) ? " (" + desc + ")" : ""));
             return true;
         }
 
-        String code = data.getQueryParameter("code");
-        if (code != null && !code.isEmpty())
+        String code = PsnTokenProvider.extractCodeFromInput(rawUrl);
+        if (!TextUtils.isEmpty(code))
         {
             exchangeAuthCode(code);
         }
@@ -214,7 +262,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         return true;
     }
 
-    private void exchangeAuthCode(String code)
+    private void exchangeAuthCode(@NonNull String code)
     {
         if (tokenProvider == null)
         {
@@ -222,18 +270,19 @@ public class RemotePlayInternetActivity extends AppCompatActivity
             return;
         }
         hideError();
-        setState(State.AUTHENTICATING);
+        authBusy = true;
         statusTitle.setText("Signing in to PSN");
         statusTitle.setTextColor(colorOnSurface);
-        statusDetails.setText("Exchanging authorization code for PSN tokens...");
-        log("Received authorization code from PSN. Exchanging for tokens...");
+        statusDetails.setText("Exchanging authorization code for PSN session tokens…");
+        updateControlsEnabled();
+        log("Received authorization code from PSN. Exchanging for tokens…");
         tokenProvider.exchangeCodeForTokens(code, this);
     }
 
     private void showPasteRedirectDialog()
     {
         EditText input = new EditText(this);
-        input.setHint("com.scee.psxandroid.scecompcall://redirect?code=...");
+        input.setHint(R.string.psn_login_paste_hint);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setSingleLine(false);
         input.setMaxLines(4);
@@ -251,15 +300,15 @@ public class RemotePlayInternetActivity extends AppCompatActivity
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
         new MaterialAlertDialogBuilder(this)
-                .setTitle("Paste PSN redirect URL")
-                .setMessage("After signing in to Sony in your browser, if Artemis does not reopen automatically, copy the full redirect URL (or just the code parameter) and paste it here.")
+                .setTitle(R.string.psn_login_paste_title)
+                .setMessage(R.string.psn_login_paste_message)
                 .setView(container)
                 .setPositiveButton("Sign in", (dialog, which) -> {
                     String raw = input.getText() != null ? input.getText().toString() : "";
                     String code = PsnTokenProvider.extractCodeFromInput(raw);
-                    if (code == null || code.isEmpty())
+                    if (TextUtils.isEmpty(code))
                     {
-                        setError("Could not find a ?code= parameter in the pasted URL.");
+                        setError("Could not find a code parameter in the pasted redirect URL.");
                         return;
                     }
                     exchangeAuthCode(code);
@@ -270,35 +319,24 @@ public class RemotePlayInternetActivity extends AppCompatActivity
 
     private void signOutPsn()
     {
-        if (nativeAvailable && state == State.STREAMING)
-        {
-            stopSessionNative();
-        }
         if (tokenProvider != null)
         {
             tokenProvider.clearTokens();
         }
-        if (nativeAvailable)
-        {
-            try
-            {
-                setPsnAccessToken(null);
-            }
-            catch (Throwable ignored)
-            {
-            }
-        }
         hasValidToken = false;
-        registKey = null;
-        rpKey = null;
-        serverMac = null;
-        serverNickname = null;
+        authBusy = false;
+        fetchingConsoles = false;
+        consolesErrorMessage = null;
+        psnConsoles.clear();
         hideError();
-        statusTitle.setText("Sign in required");
-        statusTitle.setTextColor(colorOnSurface);
-        statusDetails.setText("Sign in with PlayStation Network to store an OAuth token.");
-        log("Signed out of PlayStation Network and cleared stored tokens.");
-        setState(State.IDLE);
+        log("Signed out of PlayStation Network and cleared stored session.");
+        updateAccountCard();
+        renderConsolesCard();
+    }
+
+    private void openLocalRemotePlay()
+    {
+        startActivity(new Intent(this, RemotePlayLocalActivity.class));
     }
 
     /* ---------------------------------------------------------------- */
@@ -309,14 +347,25 @@ public class RemotePlayInternetActivity extends AppCompatActivity
     public void onPsnAuthenticated(PsnTokenProvider.PsnTokens tokens)
     {
         main.post(() -> {
-            hasValidToken = tokens != null && tokens.accessToken != null && !tokens.accessToken.isEmpty();
+            authBusy = false;
+            hasValidToken = tokens != null && !TextUtils.isEmpty(tokens.accessToken);
             hideError();
-            statusTitle.setText("PSN signed in");
-            statusTitle.setTextColor(colorSuccess);
-            statusDetails.setText("PSN access token stored. Ready for console registration.");
-            log("PSN authenticated. Access token valid: " + (tokens != null && tokens.accessTokenValid())
-                    + ", refresh usable: " + (tokens != null && tokens.refreshTokenUsable()));
-            setState(State.IDLE);
+            log("PSN session active. Access valid="
+                    + (tokens != null && tokens.accessTokenValid())
+                    + ", refresh usable="
+                    + (tokens != null && tokens.refreshTokenUsable())
+                    + ", Account ID="
+                    + (tokens != null && !TextUtils.isEmpty(tokens.accountIdBase64) ? "ready" : "missing")
+                    + ".");
+            updateAccountCard();
+            if (hasValidToken)
+            {
+                fetchConsolesFromPsn();
+            }
+            else
+            {
+                renderConsolesCard();
+            }
         });
     }
 
@@ -324,16 +373,67 @@ public class RemotePlayInternetActivity extends AppCompatActivity
     public void onPsnError(String error)
     {
         main.post(() -> {
+            authBusy = false;
             if ("refresh_required".equals(error))
             {
                 hasValidToken = false;
-                statusTitle.setText(getString(R.string.internet_remote_play_idle));
-                statusTitle.setTextColor(colorOnSurface);
-                statusDetails.setText("Sign in with PlayStation Network to store an OAuth token.");
-                setState(State.IDLE);
+                psnConsoles.clear();
+                consolesErrorMessage = null;
+                updateAccountCard();
+                renderConsolesCard();
                 return;
             }
             setError("PSN authentication failed: " + error);
+        });
+    }
+
+    /* ---------------------------------------------------------------- */
+    /* PsnTokenProvider.PsnConsolesListener                             */
+    /* ---------------------------------------------------------------- */
+
+    private void fetchConsolesFromPsn()
+    {
+        if (tokenProvider == null || !hasValidToken)
+        {
+            renderConsolesCard();
+            return;
+        }
+        fetchingConsoles = true;
+        consolesErrorMessage = null;
+        renderConsolesCard();
+        log("Fetching PlayStation consoles linked to your PSN account…");
+        tokenProvider.fetchPsnConsolesAsync(this);
+    }
+
+    @Override
+    public void onPsnConsolesLoaded(List<PsnTokenProvider.PsnConsoleDevice> consoles)
+    {
+        main.post(() -> {
+            fetchingConsoles = false;
+            consolesErrorMessage = null;
+            psnConsoles.clear();
+            if (consoles != null)
+            {
+                psnConsoles.addAll(consoles);
+            }
+            log("PSN console lookup returned " + psnConsoles.size()
+                    + (psnConsoles.size() == 1 ? " console." : " consoles."));
+            renderConsolesCard();
+            updateHeaderChip();
+        });
+    }
+
+    @Override
+    public void onPsnConsolesError(String error)
+    {
+        main.post(() -> {
+            fetchingConsoles = false;
+            consolesErrorMessage = !TextUtils.isEmpty(error)
+                    ? error
+                    : "Could not load consoles from PlayStation Network.";
+            log("PSN console lookup error: " + consolesErrorMessage);
+            renderConsolesCard();
+            updateHeaderChip();
         });
     }
 
@@ -353,8 +453,6 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         colorOnPrimaryContainer = themeColor(com.google.android.material.R.attr.colorOnPrimaryContainer, R.color.m3_on_primary_container);
         colorSecondaryContainer = themeColor(com.google.android.material.R.attr.colorSecondaryContainer, R.color.m3_secondary_container);
         colorOnSecondaryContainer = themeColor(com.google.android.material.R.attr.colorOnSecondaryContainer, R.color.m3_on_secondary_container);
-        colorTertiaryContainer = themeColor(com.google.android.material.R.attr.colorTertiaryContainer, R.color.m3_tertiary_container);
-        colorOnTertiaryContainer = themeColor(com.google.android.material.R.attr.colorOnTertiaryContainer, R.color.m3_on_tertiary_container);
         colorOnSurface = themeColor(com.google.android.material.R.attr.colorOnSurface, R.color.m3_on_surface);
         colorOnSurfaceVariant = themeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.m3_on_surface_variant);
         colorOutlineVariant = themeColor(com.google.android.material.R.attr.colorOutlineVariant, R.color.m3_outline_variant);
@@ -364,6 +462,9 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         colorSuccess = ContextCompat.getColor(this, R.color.m3_success);
         colorSuccessContainer = ContextCompat.getColor(this, R.color.m3_success_container);
         colorOnSuccessContainer = ContextCompat.getColor(this, R.color.m3_on_success_container);
+        colorWarningContainer = ContextCompat.getColor(this, R.color.m3_warning_container);
+        colorOnWarningContainer = ContextCompat.getColor(this, R.color.m3_on_warning_container);
+        colorRipple = themeColor(androidx.appcompat.R.attr.colorControlHighlight, R.color.m3_ripple_dark);
     }
 
     private int themeColor(int attrRes, int fallbackColorRes)
@@ -397,7 +498,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         cardParams.setMargins(0, 0, 0, dp(16));
 
-        // 1. Expressive Header: circular tonal back button + headline/subtitle + status pill chip.
+        // 1. Expressive Header: circular tonal back button + headline/subtitle + status chip.
         LinearLayout headerRow = new LinearLayout(this);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -420,7 +521,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         titleCol.setOrientation(LinearLayout.VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText("Remote Play (Internet)");
+        title.setText(R.string.internet_remote_play_title);
         title.setTextSize(24);
         title.setLetterSpacing(-0.01f);
         title.setTextColor(colorOnSurface);
@@ -428,7 +529,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         titleCol.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText(getString(R.string.internet_remote_play_subtitle));
+        subtitle.setText(R.string.internet_remote_play_subtitle);
         subtitle.setTextSize(14);
         subtitle.setTextColor(colorOnSurfaceVariant);
         subtitle.setPadding(0, dp(2), 0, 0);
@@ -440,7 +541,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // Status pill chip row below headline for clean breathing room on narrow phones & tablets.
+        // Status chip + quick Local (LAN) link row.
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         chipRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -449,24 +550,17 @@ public class RemotePlayInternetActivity extends AppCompatActivity
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         chipRowParams.setMargins(0, 0, 0, dp(16));
 
-        headerStatusChip = pill("Sign in required", colorSurfaceContainerHigh, colorOnSurfaceVariant, true);
-        LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        chipParams.setMarginEnd(dp(8));
-        chipRow.addView(headerStatusChip, chipParams);
-
-        TextView engineChip = pill(
-                nativeAvailable ? "Native engine WIP" : "Native engine offline",
-                colorTertiaryContainer,
-                colorOnTertiaryContainer,
-                false);
-        chipRow.addView(engineChip, new LinearLayout.LayoutParams(
+        headerStatusChip = pill(
+                getString(R.string.internet_remote_play_idle),
+                colorSurfaceContainerHigh,
+                colorOnSurfaceVariant,
+                true);
+        chipRow.addView(headerStatusChip, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         root.addView(chipRow, chipRowParams);
 
-        // 2. Error / notice panel (shown when auth or native step fails).
+        // 2. Error / notice panel.
         errorPanel = new LinearLayout(this);
         errorPanel.setOrientation(LinearLayout.VERTICAL);
         errorPanel.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -496,7 +590,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
 
         errorCancelButton = styledPillButton("Dismiss", ButtonVariant.OUTLINED, v -> {
             hideError();
-            setState(State.IDLE);
+            updateAccountCard();
         });
         errorCancelButton.setTextColor(colorOnErrorContainer);
         LinearLayout.LayoutParams errCancelParams = new LinearLayout.LayoutParams(
@@ -505,7 +599,10 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         errCancelParams.setMarginEnd(dp(8));
         errorActions.addView(errorCancelButton, errCancelParams);
 
-        errorSignInButton = styledPillButton("Sign in", ButtonVariant.PRIMARY, v -> startPsnAuth());
+        errorSignInButton = styledPillButton(
+                getString(R.string.internet_remote_play_sign_in_psn),
+                ButtonVariant.PRIMARY,
+                v -> startInAppPsnLogin());
         errorActions.addView(errorSignInButton, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -514,14 +611,14 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         root.addView(errorPanel, cardParams);
         errorPanel.setVisibility(View.GONE);
 
-        // 3. PSN Account Card.
+        // 3. Card 1: PlayStation Network account.
         LinearLayout accountCard = card();
-        accountCard.addView(sectionOverline("PlayStation Network account"));
+        accountCard.addView(sectionOverline(getString(R.string.internet_remote_play_account_section)));
 
         LinearLayout stateRow = new LinearLayout(this);
         stateRow.setOrientation(LinearLayout.HORIZONTAL);
         stateRow.setGravity(Gravity.CENTER_VERTICAL);
-        stateRow.setPadding(0, dp(4), 0, dp(14));
+        stateRow.setPadding(0, dp(4), 0, dp(12));
 
         ImageView psnIcon = new ImageView(this);
         psnIcon.setImageResource(R.drawable.ic_remote_play);
@@ -540,7 +637,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         stateTexts.setOrientation(LinearLayout.VERTICAL);
 
         statusTitle = new TextView(this);
-        statusTitle.setText(getString(R.string.internet_remote_play_idle));
+        statusTitle.setText(R.string.internet_remote_play_idle);
         statusTitle.setTextSize(17);
         statusTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         statusTitle.setTextColor(colorOnSurface);
@@ -552,6 +649,14 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         statusDetails.setPadding(0, dp(3), 0, 0);
         stateTexts.addView(statusDetails);
 
+        accountMetaView = new TextView(this);
+        accountMetaView.setTextSize(12);
+        accountMetaView.setTypeface(Typeface.MONOSPACE);
+        accountMetaView.setTextColor(colorOnSurfaceVariant);
+        accountMetaView.setPadding(0, dp(4), 0, 0);
+        accountMetaView.setVisibility(View.GONE);
+        stateTexts.addView(accountMetaView);
+
         stateRow.addView(stateTexts, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         accountCard.addView(stateRow);
@@ -559,148 +664,132 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         authButton = styledPillButton(
                 getString(R.string.internet_remote_play_sign_in_psn),
                 ButtonVariant.PRIMARY,
-                v -> startPsnAuth());
+                v -> startInAppPsnLogin());
         LinearLayout.LayoutParams fullBtnParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         fullBtnParams.setMargins(0, 0, 0, dp(10));
         accountCard.addView(authButton, fullBtnParams);
 
+        // Secondary row: Open in browser + Paste redirect URL
         LinearLayout secondaryAuthRow = new LinearLayout(this);
         secondaryAuthRow.setOrientation(LinearLayout.HORIZONTAL);
         secondaryAuthRow.setGravity(Gravity.CENTER_VERTICAL);
 
+        openBrowserButton = styledPillButton(
+                getString(R.string.internet_remote_play_open_browser),
+                ButtonVariant.TONAL,
+                v -> openPsnInSystemBrowser());
+        LinearLayout.LayoutParams leftHalf = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        leftHalf.setMarginEnd(dp(8));
+        secondaryAuthRow.addView(openBrowserButton, leftHalf);
+
         pasteRedirectButton = styledPillButton(
-                "Paste redirect URL",
+                getString(R.string.internet_remote_play_paste_redirect),
                 ButtonVariant.TONAL,
                 v -> showPasteRedirectDialog());
-        LinearLayout.LayoutParams halfBtnStart = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams rightHalf = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        secondaryAuthRow.addView(pasteRedirectButton, halfBtnStart);
-
-        signOutButton = styledPillButton(
-                "Sign out",
-                ButtonVariant.OUTLINED,
-                v -> signOutPsn());
-        LinearLayout.LayoutParams signOutParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        signOutParams.setMarginStart(dp(10));
-        signOutButton.setVisibility(View.GONE);
-        secondaryAuthRow.addView(signOutButton, signOutParams);
+        secondaryAuthRow.addView(pasteRedirectButton, rightHalf);
 
         accountCard.addView(secondaryAuthRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        root.addView(accountCard, cardParams);
 
-        // 4. Console Registration & Session Card.
-        LinearLayout sessionCard = card();
-        sessionCard.addView(sectionOverline("Console registration & session"));
-
-        TextView pinLabel = new TextView(this);
-        pinLabel.setText("8-digit Remote Play link code");
-        pinLabel.setTextSize(14);
-        pinLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        pinLabel.setTextColor(colorOnSurface);
-        pinLabel.setPadding(0, dp(4), 0, dp(2));
-        sessionCard.addView(pinLabel);
-
-        TextView pinHint = new TextView(this);
-        pinHint.setText("On your PS5 or PS4, open Settings → System → Remote Play → Link Device to view the 8-digit code.");
-        pinHint.setTextSize(13);
-        pinHint.setTextColor(colorOnSurfaceVariant);
-        pinHint.setPadding(0, 0, 0, dp(10));
-        sessionCard.addView(pinHint);
-
-        pinInput = new EditText(this);
-        pinInput.setHint("0000 0000");
-        pinInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        pinInput.setFilters(new InputFilter[]{ new InputFilter.LengthFilter(8) });
-        pinInput.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        pinInput.setLetterSpacing(0.15f);
-        pinInput.setTextSize(17);
-        pinInput.setSingleLine(true);
-        pinInput.setMinHeight(dp(48));
-        pinInput.setBackgroundResource(R.drawable.bg_m3_input_field);
-        pinInput.setPadding(dp(16), dp(12), dp(16), dp(12));
-        pinInput.setTextColor(colorOnSurface);
-        pinInput.setHintTextColor(colorOnSurfaceVariant);
-        LinearLayout.LayoutParams pinParams = new LinearLayout.LayoutParams(
+        signOutButton = styledPillButton(
+                getString(R.string.internet_remote_play_sign_out),
+                ButtonVariant.OUTLINED,
+                v -> signOutPsn());
+        LinearLayout.LayoutParams signOutParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        pinParams.setMargins(0, 0, 0, dp(14));
-        sessionCard.addView(pinInput, pinParams);
+        signOutParams.setMargins(0, dp(10), 0, 0);
+        signOutButton.setVisibility(View.GONE);
+        accountCard.addView(signOutButton, signOutParams);
 
-        LinearLayout sessionActions = new LinearLayout(this);
-        sessionActions.setOrientation(LinearLayout.HORIZONTAL);
-        sessionActions.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(accountCard, cardParams);
 
-        registerButton = styledPillButton(
-                getString(R.string.internet_remote_play_register),
+        // 4. Card 2: Linked PlayStation consoles (PSN).
+        LinearLayout consolesCard = card();
+        LinearLayout consolesHeader = new LinearLayout(this);
+        consolesHeader.setOrientation(LinearLayout.HORIZONTAL);
+        consolesHeader.setGravity(Gravity.CENTER_VERTICAL);
+        consolesHeader.setPadding(0, 0, 0, dp(8));
+
+        TextView consolesHeading = sectionOverline(getString(R.string.internet_remote_play_consoles_section));
+        consolesHeading.setPadding(0, 0, dp(8), 0);
+        consolesHeader.addView(consolesHeading, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        refreshConsolesButton = styledPillButton(
+                getString(R.string.internet_remote_play_consoles_refresh),
                 ButtonVariant.TONAL,
-                v -> startRegistration());
-        registerButton.setEnabled(false);
-        LinearLayout.LayoutParams leftBtn = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        leftBtn.setMarginEnd(dp(8));
-        sessionActions.addView(registerButton, leftBtn);
+                v -> fetchConsolesFromPsn());
+        consolesHeader.addView(refreshConsolesButton, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        consolesCard.addView(consolesHeader);
 
-        connectButton = styledPillButton(
-                "Start stream",
-                ButtonVariant.PRIMARY,
-                v -> startSession());
-        connectButton.setEnabled(false);
-        LinearLayout.LayoutParams rightBtn = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        sessionActions.addView(connectButton, rightBtn);
+        consolesProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        consolesProgressBar.setIndeterminate(true);
+        consolesProgressBar.setIndeterminateTintList(ColorStateList.valueOf(colorPrimary));
+        consolesProgressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(4));
+        progParams.setMargins(0, 0, 0, dp(10));
+        consolesCard.addView(consolesProgressBar, progParams);
 
-        sessionCard.addView(sessionActions, new LinearLayout.LayoutParams(
+        consolesListContainer = new LinearLayout(this);
+        consolesListContainer.setOrientation(LinearLayout.VERTICAL);
+        consolesCard.addView(consolesListContainer, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        disconnectButton = styledPillButton(
-                getString(R.string.internet_remote_play_disconnect),
-                ButtonVariant.DESTRUCTIVE,
-                v -> disconnect());
-        disconnectButton.setEnabled(false);
-        disconnectButton.setVisibility(View.GONE);
-        LinearLayout.LayoutParams disconnectParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+        consolesStateText = new TextView(this);
+        consolesStateText.setTextSize(13);
+        consolesStateText.setTextColor(colorOnSurfaceVariant);
+        consolesStateText.setPadding(0, dp(6), 0, dp(4));
+        consolesCard.addView(consolesStateText);
+
+        consolesRetryButton = styledPillButton(
+                getString(R.string.internet_remote_play_consoles_retry),
+                ButtonVariant.OUTLINED,
+                v -> fetchConsolesFromPsn());
+        LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        disconnectParams.setMargins(0, dp(10), 0, 0);
-        sessionCard.addView(disconnectButton, disconnectParams);
+        retryParams.setMargins(0, dp(8), 0, 0);
+        consolesRetryButton.setVisibility(View.GONE);
+        consolesCard.addView(consolesRetryButton, retryParams);
 
-        // Honest subtle tonal callout explaining current native streaming status in plain English.
-        LinearLayout wipCallout = nestedBox(colorSurfaceContainerHigh, false);
-        LinearLayout.LayoutParams wipParams = new LinearLayout.LayoutParams(
+        root.addView(consolesCard, cardParams);
+
+        // 5. Card 3: Connection & streaming status.
+        LinearLayout statusCard = card();
+        statusCard.addView(sectionOverline(getString(R.string.internet_remote_play_status_section)));
+
+        TextView statusSummary = new TextView(this);
+        statusSummary.setText(R.string.internet_remote_play_status_summary);
+        statusSummary.setTextSize(13);
+        statusSummary.setTextColor(colorOnSurfaceVariant);
+        statusSummary.setPadding(0, dp(2), 0, dp(12));
+        statusCard.addView(statusSummary);
+
+        MaterialButton switchToLocalBtn = styledPillButton(
+                getString(R.string.internet_remote_play_open_local_btn),
+                ButtonVariant.TONAL,
+                v -> openLocalRemotePlay());
+        statusCard.addView(switchToLocalBtn, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        wipParams.setMargins(0, dp(14), 0, 0);
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView wipTitle = new TextView(this);
-        wipTitle.setText("Streaming preview notice");
-        wipTitle.setTextSize(13);
-        wipTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        wipTitle.setTextColor(colorOnSurface);
-        wipCallout.addView(wipTitle);
+        root.addView(statusCard, cardParams);
 
-        TextView wipBody = new TextView(this);
-        wipBody.setText(nativeAvailable
-                ? "PlayStation account sign-in works today and saves your token for both LAN and Internet Remote Play. Live console registration and video streaming are still in progress and currently run in preview mode."
-                : "PlayStation account sign-in works today and saves your token for future sessions. The native Remote Play streaming engine is not available in this build yet.");
-        wipBody.setTextSize(12);
-        wipBody.setTextColor(colorOnSurfaceVariant);
-        wipBody.setPadding(0, dp(3), 0, 0);
-        wipCallout.addView(wipBody);
-        sessionCard.addView(wipCallout, wipParams);
-
-        root.addView(sessionCard, cardParams);
-
-        // 5. Activity Log Card.
+        // 6. Card 4: Activity log.
         LinearLayout logCard = card();
-        logCard.addView(sectionOverline("Activity log"));
-        logCard.addView(panelSubtitle("Sign-in, registration, and session events"));
+        logCard.addView(sectionOverline(getString(R.string.internet_remote_play_log_section)));
+        logCard.addView(panelSubtitle(getString(R.string.internet_remote_play_log_subtitle)));
 
         LinearLayout logContainer = nestedBox(colorSurfaceContainerLow, true);
         logView = new TextView(this);
@@ -716,7 +805,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         logContainer.addView(logScrollView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(196)));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(180)));
 
         LinearLayout.LayoutParams logBoxParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -767,6 +856,292 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         }
     }
 
+    private void refreshSessionState()
+    {
+        if (tokenProvider != null && tokenProvider.hasStoredCredentials())
+        {
+            authBusy = true;
+            statusTitle.setText("Checking PSN session");
+            statusTitle.setTextColor(colorOnSurface);
+            statusDetails.setText("Validating stored PlayStation Network session…");
+            updateControlsEnabled();
+            tokenProvider.getValidTokensAsync(this);
+            return;
+        }
+        hasValidToken = false;
+        authBusy = false;
+        psnConsoles.clear();
+        updateAccountCard();
+        renderConsolesCard();
+    }
+
+    private void updateAccountCard()
+    {
+        if (statusTitle == null || statusDetails == null)
+        {
+            return;
+        }
+        String onlineId = tokenProvider != null ? tokenProvider.getCachedOnlineId() : null;
+        String accountId = tokenProvider != null ? tokenProvider.getCachedAccountIdBase64() : null;
+        String clientDuid = tokenProvider != null ? tokenProvider.getOrCreateClientDuid() : null;
+
+        if (hasValidToken)
+        {
+            statusTitle.setText(!TextUtils.isEmpty(onlineId)
+                    ? "PSN signed in · " + onlineId
+                    : getString(R.string.remoteplay_psn_banner_signed_in));
+            statusTitle.setTextColor(colorSuccess);
+            statusDetails.setText(!TextUtils.isEmpty(accountId)
+                    ? "Account ID ready for PSN cloud lookup and Local LAN console linking."
+                    : "Signed in, but Account ID is not cached yet. Tap Re-sign in to refresh.");
+
+            StringBuilder meta = new StringBuilder();
+            if (!TextUtils.isEmpty(accountId))
+            {
+                meta.append("Account ID ready (").append(maskValue(accountId)).append(")");
+            }
+            if (!TextUtils.isEmpty(clientDuid))
+            {
+                if (meta.length() > 0) meta.append("  ·  ");
+                meta.append("Device ").append(truncateId(clientDuid, 12));
+            }
+            if (meta.length() > 0)
+            {
+                accountMetaView.setText(meta.toString());
+                accountMetaView.setVisibility(View.VISIBLE);
+            }
+            else
+            {
+                accountMetaView.setVisibility(View.GONE);
+            }
+        }
+        else if (!authBusy)
+        {
+            statusTitle.setText(R.string.internet_remote_play_idle);
+            statusTitle.setTextColor(colorOnSurface);
+            statusDetails.setText("Sign in with PlayStation Network to discover consoles linked to your account.");
+            if (!TextUtils.isEmpty(clientDuid))
+            {
+                accountMetaView.setText("Client ID " + truncateId(clientDuid, 12));
+                accountMetaView.setVisibility(View.VISIBLE);
+            }
+            else
+            {
+                accountMetaView.setVisibility(View.GONE);
+            }
+        }
+        updateControlsEnabled();
+    }
+
+    private void updateControlsEnabled()
+    {
+        if (authButton != null)
+        {
+            authButton.setEnabled(!authBusy);
+            authButton.setText(hasValidToken
+                    ? R.string.internet_remote_play_resign_in_psn
+                    : R.string.internet_remote_play_sign_in_psn);
+        }
+        if (openBrowserButton != null)
+        {
+            openBrowserButton.setEnabled(!authBusy);
+        }
+        if (pasteRedirectButton != null)
+        {
+            pasteRedirectButton.setEnabled(!authBusy);
+        }
+        if (signOutButton != null)
+        {
+            signOutButton.setVisibility(hasValidToken ? View.VISIBLE : View.GONE);
+            signOutButton.setEnabled(!authBusy);
+        }
+        if (refreshConsolesButton != null)
+        {
+            refreshConsolesButton.setEnabled(hasValidToken && !authBusy && !fetchingConsoles);
+        }
+        updateHeaderChip();
+    }
+
+    private void renderConsolesCard()
+    {
+        if (consolesListContainer == null || consolesStateText == null)
+        {
+            return;
+        }
+        consolesListContainer.removeAllViews();
+        consolesProgressBar.setVisibility(fetchingConsoles ? View.VISIBLE : View.GONE);
+        if (refreshConsolesButton != null)
+        {
+            refreshConsolesButton.setEnabled(hasValidToken && !authBusy && !fetchingConsoles);
+        }
+
+        if (!hasValidToken)
+        {
+            consolesStateText.setText(R.string.internet_remote_play_consoles_signed_out);
+            consolesStateText.setTextColor(colorOnSurfaceVariant);
+            consolesStateText.setVisibility(View.VISIBLE);
+            consolesRetryButton.setVisibility(View.GONE);
+            return;
+        }
+
+        if (fetchingConsoles && psnConsoles.isEmpty())
+        {
+            consolesStateText.setText(R.string.internet_remote_play_consoles_loading);
+            consolesStateText.setTextColor(colorOnSurfaceVariant);
+            consolesStateText.setVisibility(View.VISIBLE);
+            consolesRetryButton.setVisibility(View.GONE);
+            return;
+        }
+
+        if (!TextUtils.isEmpty(consolesErrorMessage))
+        {
+            consolesStateText.setText(consolesErrorMessage);
+            consolesStateText.setTextColor(colorError);
+            consolesStateText.setVisibility(View.VISIBLE);
+            consolesRetryButton.setVisibility(View.VISIBLE);
+            return;
+        }
+
+        if (psnConsoles.isEmpty())
+        {
+            consolesStateText.setText(R.string.internet_remote_play_consoles_empty);
+            consolesStateText.setTextColor(colorOnSurfaceVariant);
+            consolesStateText.setVisibility(View.VISIBLE);
+            consolesRetryButton.setVisibility(View.GONE);
+            return;
+        }
+
+        consolesStateText.setVisibility(View.GONE);
+        consolesRetryButton.setVisibility(View.GONE);
+
+        for (int i = 0; i < psnConsoles.size(); i++)
+        {
+            PsnTokenProvider.PsnConsoleDevice device = psnConsoles.get(i);
+            View row = buildCloudConsoleRow(device);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0)
+            {
+                rowLp.topMargin = dp(8);
+            }
+            consolesListContainer.addView(row, rowLp);
+        }
+    }
+
+    private View buildCloudConsoleRow(@NonNull PsnTokenProvider.PsnConsoleDevice device)
+    {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(74));
+        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(colorSurfaceContainerLow);
+        shape.setStroke(dp(1), colorOutlineVariant);
+        shape.setCornerRadius(getResources().getDimensionPixelSize(R.dimen.m3_corner_card_nested));
+
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadius(getResources().getDimensionPixelSize(R.dimen.m3_corner_card_nested));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(colorRipple), shape, mask));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_remote_play);
+        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        icon.setPadding(dp(9), dp(9), dp(9), dp(9));
+        icon.setColorFilter(colorOnSecondaryContainer);
+        GradientDrawable iconBg = new GradientDrawable();
+        iconBg.setShape(GradientDrawable.OVAL);
+        iconBg.setColor(colorSecondaryContainer);
+        icon.setBackground(iconBg);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        iconLp.setMarginEnd(dp(12));
+        row.addView(icon, iconLp);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        String displayName = !TextUtils.isEmpty(device.name) ? device.name : "PlayStation console";
+        String platform = !TextUtils.isEmpty(device.platform) ? device.platform.toUpperCase(Locale.US) : "PS5";
+
+        TextView nameView = new TextView(this);
+        nameView.setText(displayName);
+        nameView.setTextSize(15);
+        nameView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        nameView.setTextColor(colorOnSurface);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(nameView);
+
+        TextView duidView = new TextView(this);
+        duidView.setText(platform + "  ·  DUID " + truncateId(device.duid, 14));
+        duidView.setTextSize(12);
+        duidView.setTypeface(Typeface.MONOSPACE);
+        duidView.setTextColor(colorOnSurfaceVariant);
+        duidView.setPadding(0, dp(2), 0, dp(6));
+        duidView.setSingleLine(true);
+        duidView.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(duidView);
+
+        LinearLayout pills = new LinearLayout(this);
+        pills.setOrientation(LinearLayout.HORIZONTAL);
+        pills.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView platformPill = compactPill(platform, colorSurfaceContainerHigh, colorOnSurfaceVariant);
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        p1.setMarginEnd(dp(6));
+        pills.addView(platformPill, p1);
+
+        TextView rpPill = device.remotePlayEnabled
+                ? compactPill(
+                        getString(R.string.internet_remote_play_console_rp_enabled),
+                        colorSuccessContainer,
+                        colorOnSuccessContainer)
+                : compactPill(
+                        getString(R.string.internet_remote_play_console_rp_disabled),
+                        colorWarningContainer,
+                        colorOnWarningContainer);
+        pills.addView(rpPill, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        col.addView(pills);
+
+        row.addView(col, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        row.setOnClickListener(v -> showCloudConsoleDetailsDialog(device));
+        return row;
+    }
+
+    private void showCloudConsoleDetailsDialog(@NonNull PsnTokenProvider.PsnConsoleDevice device)
+    {
+        String name = !TextUtils.isEmpty(device.name) ? device.name : "PlayStation console";
+        String platform = !TextUtils.isEmpty(device.platform) ? device.platform : "PS5";
+        String rpState = device.remotePlayEnabled
+                ? getString(R.string.internet_remote_play_console_rp_enabled)
+                : getString(R.string.internet_remote_play_console_rp_disabled);
+        String duidPreview = truncateId(device.duid, 20);
+
+        String message = "Console: " + name + "\n"
+                + "Platform: " + platform + "\n"
+                + "Remote Play: " + rpState + "\n"
+                + "Device ID: " + duidPreview + "\n\n"
+                + getString(R.string.internet_remote_play_cloud_console_note);
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.internet_remote_play_cloud_console_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.remoteplay_details_close, null)
+                .setNeutralButton(R.string.internet_remote_play_open_local_short, (d, which) -> openLocalRemotePlay())
+                .show();
+    }
+
     private void updateHeaderChip()
     {
         if (headerStatusChip == null)
@@ -775,27 +1150,24 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         }
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(999));
-        if (state == State.STREAMING)
+        if (authBusy || fetchingConsoles)
         {
-            headerStatusChip.setText("Streaming");
-            bg.setColor(colorSuccessContainer);
-            headerStatusChip.setTextColor(colorOnSuccessContainer);
-        }
-        else if (state == State.AUTHENTICATING || state == State.REGISTERING || state == State.CONNECTING)
-        {
-            headerStatusChip.setText("Working...");
+            headerStatusChip.setText("Working…");
             bg.setColor(colorPrimaryContainer);
             headerStatusChip.setTextColor(colorOnPrimaryContainer);
         }
         else if (hasValidToken)
         {
-            headerStatusChip.setText("Signed in");
+            int count = psnConsoles.size();
+            headerStatusChip.setText(count > 0
+                    ? "Signed in · " + count + (count == 1 ? " console" : " consoles")
+                    : "Signed in");
             bg.setColor(colorSuccessContainer);
             headerStatusChip.setTextColor(colorOnSuccessContainer);
         }
         else
         {
-            headerStatusChip.setText("Sign in required");
+            headerStatusChip.setText(R.string.internet_remote_play_idle);
             bg.setColor(colorSurfaceContainerHigh);
             bg.setStroke(dp(1), colorOutlineVariant);
             headerStatusChip.setTextColor(colorOnSurfaceVariant);
@@ -803,232 +1175,18 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         headerStatusChip.setBackground(bg);
     }
 
-    /* ---------------------------------------------------------------- */
-    /* Flow                                                             */
-    /* ---------------------------------------------------------------- */
-
-    private void startPsnAuth()
-    {
-        hideError();
-        setState(State.AUTHENTICATING);
-        log("Opening PSN sign-in in system browser (redirect_uri=" + PsnTokenProvider.REDIRECT_URI + ")...");
-
-        String authorizeUrl = PsnTokenProvider.buildBrowserAuthorizeUrl();
-        Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(authorizeUrl));
-        try
-        {
-            startActivity(browserIntent);
-            statusTitle.setText("Waiting for PSN sign-in");
-            statusTitle.setTextColor(colorOnSurface);
-            statusDetails.setText("Finish signing in in your browser, or tap Paste redirect URL if the browser stays on the redirect page.");
-        }
-        catch (ActivityNotFoundException e)
-        {
-            setError("No browser app found to open PSN sign-in.");
-        }
-    }
-
-    private void startRegistration()
-    {
-        if (!nativeAvailable)
-        {
-            setError("Native registration library (chiaki-jni) is not loaded.");
-            return;
-        }
-        if (registKey != null && rpKey != null)
-        {
-            log("Existing RegistKey / RP-Key present; skipping re-registration.");
-            connectButton.setEnabled(true);
-            setState(State.IDLE);
-            return;
-        }
-        String pin = pinInput != null && pinInput.getText() != null
-                ? pinInput.getText().toString().trim()
-                : "";
-        if (!pin.isEmpty() && pin.length() != 8)
-        {
-            setError("Enter all 8 digits shown on your PlayStation console, or leave blank to check PSN registration status.");
-            return;
-        }
-        hideError();
-        setState(State.REGISTERING);
-        if (!pin.isEmpty())
-        {
-            log("Starting holepunch registration with 8-digit console PIN (PSN path, /sie/ps5/rp/sess/rgst)...");
-        }
-        else
-        {
-            log("Starting holepunch registration (PSN path, /sie/ps5/rp/sess/rgst)...");
-        }
-
-        // Fetch valid token (refreshing silently if expired) and call native JNI off the main thread.
-        new Thread(() ->
-        {
-            try
-            {
-                String token = tokenProvider != null ? tokenProvider.getAccessToken() : null;
-                if (token != null && !token.isEmpty())
-                {
-                    setPsnAccessToken(token);
-                    log("PSN access token passed to native registration.");
-                }
-                else
-                {
-                    log("WARNING: No valid PSN access token cached - registration may fail.");
-                }
-
-                RegistResult result = registerPsnHolepunch();
-                main.post(() -> {
-                    if (result == null)
-                    {
-                        setError("Native registration returned no result.");
-                        return;
-                    }
-                    if (result.ok)
-                    {
-                        registKey = result.registKey;
-                        rpKey = result.rpKey;
-                        serverMac = result.serverMac;
-                        serverNickname = result.nickname;
-                        connectButton.setEnabled(true);
-                        log("Registration OK: RegistKey=" + hex(result.registKey)
-                                + ", RP-Key=" + hex(result.rpKey)
-                                + ", nickname=" + result.nickname);
-                        setState(State.IDLE);
-                    }
-                    else
-                    {
-                        setError("Registration failed: " + result.error);
-                    }
-                });
-            }
-            catch (Exception e)
-            {
-                main.post(() -> setError("Registration exception: " + e.getMessage()));
-            }
-        }, "PsnHolepunchRegist").start();
-    }
-
-    private void startSession()
-    {
-        if (!nativeAvailable)
-        {
-            setError("Native session library (chiaki-jni) is not loaded.");
-            return;
-        }
-        if (registKey == null || rpKey == null)
-        {
-            setError("No RegistKey / RP-Key; register first.");
-            return;
-        }
-        hideError();
-        setState(State.CONNECTING);
-        log("Establishing internet Remote Play session to PS5...");
-
-        new Thread(() ->
-        {
-            try
-            {
-                boolean ok = establishSessionNative();
-                main.post(() -> {
-                    if (ok)
-                    {
-                        connectButton.setEnabled(false);
-                        disconnectButton.setEnabled(true);
-                        statusTitle.setText(getString(R.string.internet_remote_play_streaming));
-                        statusTitle.setTextColor(colorSuccess);
-                        statusDetails.setText("Internet Remote Play session active · "
-                                + (serverNickname != null ? serverNickname : "PS5"));
-                        log("Internet Remote Play session established.");
-                        setState(State.STREAMING);
-                    }
-                    else
-                    {
-                        setError("Session establishment failed (native Chiaki-NG transport not yet wired).");
-                    }
-                });
-            }
-            catch (Exception e)
-            {
-                main.post(() -> setError("Session exception: " + e.getMessage()));
-            }
-        }, "PsnSessionConnect").start();
-    }
-
-    private void disconnect()
-    {
-        if (nativeAvailable)
-        {
-            stopSessionNative();
-        }
-        statusTitle.setText(hasValidToken ? "PSN signed in" : getString(R.string.internet_remote_play_idle));
-        statusTitle.setTextColor(hasValidToken ? colorSuccess : colorOnSurface);
-        statusDetails.setText(hasValidToken
-                ? "PSN access token stored. Ready for console registration."
-                : "Sign in with PlayStation Network to store an OAuth token.");
-        log("Session terminated.");
-        setState(State.IDLE);
-    }
-
-    /* ---------------------------------------------------------------- */
-    /* Native registration / session (wired via chiaki_jni_wrapper.c)   */
-    /* ---------------------------------------------------------------- */
-
-    @Nullable
-    private native RegistResult registerPsnHolepunch();
-
-    private native boolean establishSessionNative();
-
-    private native void stopSessionNative();
-
-    private native void setPsnAccessToken(String token);
-
-    // True when chiaki-jni was loaded; set in the static initializer.
-    private static boolean nativeAvailable;
-
-    /* ---------------------------------------------------------------- */
-    /* Helpers                                                          */
-    /* ---------------------------------------------------------------- */
-
-    private void setState(State state)
-    {
-        this.state = state;
-        boolean busy = state == State.AUTHENTICATING || state == State.REGISTERING
-                || state == State.CONNECTING;
-        authButton.setEnabled(!busy && state != State.STREAMING);
-        authButton.setText(hasValidToken
-                ? "Re-authenticate with PSN"
-                : getString(R.string.internet_remote_play_sign_in_psn));
-        pasteRedirectButton.setEnabled(state != State.STREAMING && state != State.REGISTERING
-                && state != State.CONNECTING);
-        if (signOutButton != null)
-        {
-            signOutButton.setVisibility(hasValidToken ? View.VISIBLE : View.GONE);
-            signOutButton.setEnabled(!busy);
-        }
-        if (pinInput != null)
-        {
-            pinInput.setEnabled(!busy && state != State.STREAMING);
-        }
-        registerButton.setEnabled(!busy && hasValidToken && state != State.STREAMING);
-        connectButton.setEnabled(!busy && registKey != null && rpKey != null
-                && state != State.STREAMING);
-        disconnectButton.setEnabled(state == State.STREAMING);
-        disconnectButton.setVisibility(state == State.STREAMING ? View.VISIBLE : View.GONE);
-        updateHeaderChip();
-    }
-
     private void setError(String message)
     {
         main.post(() -> {
-            statusTitle.setText(getString(R.string.internet_remote_play_error));
+            authBusy = false;
+            statusTitle.setText(R.string.internet_remote_play_error);
             statusTitle.setTextColor(colorError);
             statusDetails.setText(message);
             errorTitle.setText("Remote Play notice");
             errorMessage.setText(message);
             errorPanel.setVisibility(View.VISIBLE);
             log("ERROR: " + message);
-            setState(State.ERROR);
+            updateControlsEnabled();
         });
     }
 
@@ -1053,44 +1211,41 @@ public class RemotePlayInternetActivity extends AppCompatActivity
                     logScrollView.post(() -> logScrollView.fullScroll(View.FOCUS_DOWN));
                 }
             }
-            android.util.Log.d(TAG, message);
+            LimeLog.i(TAG, message);
         });
     }
 
-    private static String hex(byte[] bytes)
+    private static String maskValue(@Nullable String value)
     {
-        if (bytes == null) return "null";
-        StringBuilder sb = new StringBuilder();
-        for (byte b : bytes) sb.append(String.format("%02X", b));
-        return sb.toString();
+        if (TextUtils.isEmpty(value))
+        {
+            return "—";
+        }
+        if (value.length() <= 6)
+        {
+            return value;
+        }
+        return value.substring(0, 4) + "…" + value.substring(value.length() - 2);
     }
 
-    private void refresh()
+    private static String truncateId(@Nullable String value, int maxChars)
     {
-        if (tokenProvider != null)
+        if (TextUtils.isEmpty(value))
         {
-            // Never perform blocking network refresh on the main thread.
-            if (tokenProvider.hasStoredCredentials())
-            {
-                statusTitle.setText("Checking PSN session");
-                statusTitle.setTextColor(colorOnSurface);
-                statusDetails.setText("Validating stored PSN token...");
-                tokenProvider.getValidTokensAsync(this);
-                return;
-            }
+            return "—";
         }
-        hasValidToken = false;
-        statusTitle.setText(getString(R.string.internet_remote_play_idle));
-        statusTitle.setTextColor(colorOnSurface);
-        statusDetails.setText("Sign in with PlayStation Network to store an OAuth token.");
-        setState(State.IDLE);
+        if (value.length() <= maxChars)
+        {
+            return value;
+        }
+        return value.substring(0, maxChars) + "…";
     }
 
     /* ---------------------------------------------------------------- */
     /* Layout helpers                                                   */
     /* ---------------------------------------------------------------- */
 
-    private enum ButtonVariant { PRIMARY, TONAL, OUTLINED, DESTRUCTIVE }
+    private enum ButtonVariant { PRIMARY, TONAL, OUTLINED }
 
     private LinearLayout card()
     {
@@ -1171,10 +1326,6 @@ public class RemotePlayInternetActivity extends AppCompatActivity
                 button.setStrokeWidth(dp(1));
                 button.setTextColor(colorOnSurface);
                 break;
-            case DESTRUCTIVE:
-                button.setBackgroundTintList(ColorStateList.valueOf(colorErrorContainer));
-                button.setTextColor(colorOnErrorContainer);
-                break;
         }
         return button;
     }
@@ -1199,59 +1350,25 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         return view;
     }
 
+    private TextView compactPill(String value, int bgColor, int textColor)
+    {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(11);
+        view.setTextColor(textColor);
+        view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(10), dp(3), dp(10), dp(3));
+        view.setSingleLine(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dp(999));
+        view.setBackground(bg);
+        return view;
+    }
+
     private int dp(int value)
     {
         return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    /* ---------------------------------------------------------------- */
-    /* Result carrier for native registration                           */
-    /* ---------------------------------------------------------------- */
-
-    /** Carries the result of a native PSN holepunch registration. */
-    public static final class RegistResult
-    {
-        public final boolean ok;
-        public final String error;
-        public final byte[] registKey; // rp_regist_key (CHIAKI_SESSION_AUTH_SIZE = 0x10)
-        public final byte[] rpKey;     // RP-Key (0x10)
-        public final byte[] serverMac; // 6 bytes
-        public final String nickname;
-
-        private RegistResult(boolean ok, String error, byte[] registKey, byte[] rpKey,
-                             byte[] serverMac, String nickname)
-        {
-            this.ok = ok;
-            this.error = error;
-            this.registKey = registKey;
-            this.rpKey = rpKey;
-            this.serverMac = serverMac;
-            this.nickname = nickname;
-        }
-
-        static RegistResult success(byte[] registKey, byte[] rpKey, byte[] serverMac,
-                                    String nickname)
-        {
-            return new RegistResult(true, null, registKey, rpKey, serverMac, nickname);
-        }
-
-        static RegistResult failure(String error)
-        {
-            return new RegistResult(false, error, null, null, null, null);
-        }
-    }
-
-    static
-    {
-        try
-        {
-            System.loadLibrary("chiaki-jni");
-            nativeAvailable = true;
-        }
-        catch (UnsatisfiedLinkError e)
-        {
-            nativeAvailable = false;
-            android.util.Log.w(TAG, "chiaki-jni native library not available; native registration disabled");
-        }
     }
 }

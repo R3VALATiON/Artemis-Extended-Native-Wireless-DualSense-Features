@@ -1,31 +1,34 @@
 package com.limelight.psn;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.util.Base64;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKeys;
 
 import com.limelight.LimeLog;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
+import java.math.BigInteger;
 import java.net.URLEncoder;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
-import okhttp3.Call;
-import okhttp3.Callback;
 import okhttp3.Credentials;
 import okhttp3.FormBody;
 import okhttp3.OkHttpClient;
@@ -33,47 +36,43 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * PSN OAuth2 token provider for Local and Internet Remote Play.
+ * PSN OAuth 2.0 token, Account ID, and cloud console discovery provider for
+ * Artemis PlayStation Remote Play (matching Chiaki-NG's Sony Remote Play OAuth flow).
  *
- * Flow:
- *   1. User signs in to Sony PSN via the system browser (or WebView) at
- *      https://ca.account.sony.com/api/authz/v3/oauth/authorize with
- *      redirect_uri=com.scee.psxandroid.scecompcall://redirect
- *      (or signs in to get the NPSSO cookie at https://ca.account.sony.com/api/v1/ssocookie).
- *   2. Authorization code (?code=...) is captured via deep link or manual redirect URL paste
- *      (or exchanged from NPSSO via GET /authorize with Cookie: npsso=<NPSSO> and no auto-redirect).
- *   3. Exchange code for tokens:
- *      POST /token with Basic auth (client_id:client_secret),
- *      grant_type=authorization_code, redirect_uri=com.scee.psxandroid.scecompcall://redirect,
- *      token_format=jwt
- *   4. Reuse on subsequent launches: use access_token while valid; otherwise
- *      silently refresh via grant_type=refresh_token; only fall back to full
- *      login when the refresh token is expired/revoked.
- *
- * Tokens are persisted in AndroidX EncryptedSharedPreferences on API 23+ (with safe
- * fallback to MODE_PRIVATE SharedPreferences on API 21–22 or broken/headless Keystores).
+ * <p>Flow:
+ * <ol>
+ *   <li>User signs in via {@link PsnLoginActivity} (in-app WebView or system browser) at
+ *       {@link #AUTHORIZE_URL} with {@link #REDIRECT_URI}.</li>
+ *   <li>Authorization code ({@code ?code=...}) is captured automatically on redirect or via
+ *       manual URL/code paste ({@link #extractCodeFromInput(String)}).</li>
+ *   <li>Code is exchanged at {@link #TOKEN_URL} with Basic auth ({@code CLIENT_ID:CLIENT_SECRET}),
+ *       followed by {@code GET TOKEN_URL/<access_token>} to obtain Sony's 64-bit decimal
+ *       {@code user_id} and optional {@code online_id}, which is converted to the 8-byte
+ *       little-endian Base64 {@code psn_account_id_b64} required by PS4/PS5 registration.</li>
+ *   <li>Subsequent launches reuse the cached access token or silently refresh via
+ *       {@code grant_type=refresh_token}. Credentials stored by older/mismatched OAuth clients
+ *       are rejected via {@link #KEY_OAUTH_CLIENT_ID} so users re-authenticate cleanly.</li>
+ * </ol>
  */
 public class PsnTokenProvider
 {
     private static final String TAG = "PsnTokenProvider";
 
-    // Sony PSN OAuth2 endpoints (psn-api@2.18.1 / official PS Remote Play app).
+    // Sony PS Remote Play OAuth 2.0 endpoints & credentials (Chiaki-NG parity).
     public static final String AUTHORIZE_URL =
-            "https://ca.account.sony.com/api/authz/v3/oauth/authorize";
+            "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize";
     public static final String TOKEN_URL =
-            "https://ca.account.sony.com/api/authz/v3/oauth/token";
-    public static final String SSO_COOKIE_URL =
-            "https://ca.account.sony.com/api/v1/ssocookie";
+            "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/token";
+    public static final String CLOUD_CLIENTS_URL =
+            "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/clients?platform=PS5&includeFields=device&limit=10&offset=0";
 
-    // Official PS Remote Play / psxandroid client credentials.
-    // NOTE: Sony strictly validates redirect_uri against this client_id — only
-    // com.scee.psxandroid.scecompcall://redirect is accepted.
-    public static final String CLIENT_ID = "09515159-7237-4370-9b40-3806e67c0891";
-    private static final String CLIENT_SECRET = "ucPjka5tntB2KqsP";
-    public static final String REDIRECT_URI = "com.scee.psxandroid.scecompcall://redirect";
-    public static final String SCOPE = "psn:mobile.v2.core psn:clientapp";
+    public static final String CLIENT_ID = "ba495a24-818c-472b-b12d-ff231c1b5745";
+    private static final String CLIENT_SECRET = "mvaiZkRsAsI1IBkY";
+    public static final String REDIRECT_URI = "https://remoteplay.dl.playstation.net/remoteplay/redirect";
+    public static final String SCOPE =
+            "psn:clientapp referenceDataService:countryConfig.read pushNotification:webSocket.desktop.connect sessionManager:remotePlaySession.system.update";
 
-    // Shared preferences store (shared with RemotePlayLocalActivity & RemotePlayPsnProvider).
+    // SharedPreferences store (shared with RemotePlayLocalActivity, RemotePlayInternetActivity, RemotePlayPsnProvider).
     public static final String PREFS_NAME = "artemis_psn_tokens";
     public static final String KEY_ACCESS_TOKEN = "access_token";
     public static final String KEY_REFRESH_TOKEN = "refresh_token";
@@ -82,21 +81,26 @@ public class PsnTokenProvider
     public static final String KEY_REFRESH_EXPIRES_AT_MS = "refresh_expires_at_ms";
     public static final String KEY_SCOPE = "scope";
     public static final String KEY_ID_TOKEN = "id_token";
-    public static final String KEY_NPSSO = "npsso";
+    public static final String KEY_OAUTH_CLIENT_ID = "oauth_client_id";
+    public static final String KEY_PSN_USER_ID = "psn_user_id";
+    public static final String KEY_PSN_ONLINE_ID = "psn_online_id";
+    public static final String KEY_PSN_ACCOUNT_ID_B64 = "psn_account_id_b64";
+    public static final String KEY_CLIENT_DUID = "psn_client_duid";
+
+    private static final String CLIENT_DUID_PREFIX = "0000000700410080";
+    private static final int CLIENT_DUID_RANDOM_BYTES = 16;
+    private static final int CLIENT_DUID_TOTAL_LENGTH = 48;
+    private static final BigInteger MAX_UINT64 = new BigInteger("18446744073709551615");
 
     // Small skew so we refresh before the token actually expires.
     private static final long REFRESH_LEAD_MS = TimeUnit.MINUTES.toMillis(2);
 
+    private static final char[] HEX_LOWER = "0123456789abcdef".toCharArray();
+
     private final Context context;
     private final OkHttpClient http;
-    private final OkHttpClient noRedirectHttp;
     private final SharedPreferences prefs;
     private final Handler main = new Handler(Looper.getMainLooper());
-
-    @Nullable
-    private LoginActivityCallback loginCallback;
-    @Nullable
-    private OnPsnCodeListener psnCodeListener;
 
     public interface PsnAuthListener
     {
@@ -104,57 +108,100 @@ public class PsnTokenProvider
         void onPsnError(String error);
     }
 
-    /** Activity host that exposes its WebView for the NPSSO sign-in step. */
-    public interface LoginActivityCallback
+    public interface PsnConsolesListener
     {
-        WebView getPsnWebView();
-        void showPsnWebView(boolean show);
-    }
-
-    /** Fired when the WebView captures the ?code= from the OAuth redirect. */
-    public interface OnPsnCodeListener
-    {
-        void onPsnCode(String code);
+        void onPsnConsolesLoaded(List<PsnConsoleDevice> consoles);
+        void onPsnConsolesError(String error);
     }
 
     public static class PsnTokens
     {
         public final String accessToken;
+        @Nullable
         public final String refreshToken;
         public final String tokenType;
         public final long expiresAtMs;
         public final long refreshExpiresAtMs;
         public final String scope;
+        @Nullable
         public final String idToken;
+        @Nullable
+        public final String userId;
+        @Nullable
+        public final String onlineId;
+        @Nullable
+        public final String accountIdBase64;
 
-        public PsnTokens(String accessToken, String refreshToken, String tokenType,
-                         long expiresInSec, long refreshExpiresInSec, String scope, String idToken)
+        public PsnTokens(String accessToken, @Nullable String refreshToken, String tokenType,
+                         long expiresInSec, long refreshExpiresInSec, String scope,
+                         @Nullable String idToken)
         {
             this(accessToken, refreshToken, tokenType,
-                    System.currentTimeMillis() + (expiresInSec > 0 ? expiresInSec : 0L) * 1000L,
-                    System.currentTimeMillis() + (refreshExpiresInSec > 0 ? refreshExpiresInSec : 0L) * 1000L,
-                    scope, idToken, true);
+                    computeExpiryMs(expiresInSec),
+                    computeExpiryMs(refreshExpiresInSec),
+                    scope, idToken, null, null, null, true);
         }
 
-        private PsnTokens(String accessToken, String refreshToken, String tokenType,
-                          long expiresAtMs, long refreshExpiresAtMs, String scope, String idToken,
+        public PsnTokens(String accessToken, @Nullable String refreshToken, String tokenType,
+                         long expiresInSec, long refreshExpiresInSec, String scope,
+                         @Nullable String idToken, @Nullable String userId,
+                         @Nullable String onlineId, @Nullable String accountIdBase64)
+        {
+            this(accessToken, refreshToken, tokenType,
+                    computeExpiryMs(expiresInSec),
+                    computeExpiryMs(refreshExpiresInSec),
+                    scope, idToken, userId, onlineId, accountIdBase64, true);
+        }
+
+        private PsnTokens(String accessToken, @Nullable String refreshToken, String tokenType,
+                          long expiresAtMs, long refreshExpiresAtMs, String scope,
+                          @Nullable String idToken, @Nullable String userId,
+                          @Nullable String onlineId, @Nullable String accountIdBase64,
                           boolean absoluteTimestamps)
         {
             this.accessToken = accessToken;
             this.refreshToken = refreshToken;
-            this.tokenType = tokenType;
+            this.tokenType = tokenType != null && !tokenType.isEmpty() ? tokenType : "Bearer";
             this.expiresAtMs = expiresAtMs;
             this.refreshExpiresAtMs = refreshExpiresAtMs;
-            this.scope = scope;
+            this.scope = scope != null && !scope.isEmpty() ? scope : SCOPE;
             this.idToken = idToken;
+            this.userId = userId;
+            this.onlineId = onlineId;
+            this.accountIdBase64 = accountIdBase64;
         }
 
-        static PsnTokens fromStored(String accessToken, String refreshToken, String tokenType,
+        private static long computeExpiryMs(long expiresInSec)
+        {
+            return expiresInSec > 0 ? System.currentTimeMillis() + expiresInSec * 1000L : 0L;
+        }
+
+        static PsnTokens fromStored(String accessToken, @Nullable String refreshToken, String tokenType,
                                     long expiresAtMs, long refreshExpiresAtMs,
-                                    String scope, String idToken)
+                                    String scope, @Nullable String idToken,
+                                    @Nullable String userId, @Nullable String onlineId,
+                                    @Nullable String accountIdBase64)
         {
             return new PsnTokens(accessToken, refreshToken, tokenType,
-                    expiresAtMs, refreshExpiresAtMs, scope, idToken, true);
+                    expiresAtMs, refreshExpiresAtMs, scope, idToken,
+                    userId, onlineId, accountIdBase64, true);
+        }
+
+        PsnTokens withAccountInfo(@Nullable String userId, @Nullable String onlineId,
+                                  @Nullable String accountIdBase64)
+        {
+            return new PsnTokens(
+                    this.accessToken,
+                    this.refreshToken,
+                    this.tokenType,
+                    this.expiresAtMs,
+                    this.refreshExpiresAtMs,
+                    this.scope,
+                    this.idToken,
+                    userId != null && !userId.isEmpty() ? userId : this.userId,
+                    onlineId != null && !onlineId.isEmpty() ? onlineId : this.onlineId,
+                    accountIdBase64 != null && !accountIdBase64.isEmpty() ? accountIdBase64 : this.accountIdBase64,
+                    true);
         }
 
         /** True if the access token is still valid (with a small lead margin). */
@@ -171,6 +218,40 @@ public class PsnTokenProvider
             return refreshToken != null && !refreshToken.isEmpty()
                     && (refreshExpiresAtMs <= 0
                         || System.currentTimeMillis() < refreshExpiresAtMs - REFRESH_LEAD_MS);
+        }
+    }
+
+    /**
+     * PlayStation console entry returned by Sony's cloudAssistedNavigation API.
+     */
+    public static class PsnConsoleDevice
+    {
+        public final String duid;
+        public final String name;
+        public final String platform;
+        public final boolean remotePlayEnabled;
+
+        public PsnConsoleDevice(String duid, String name, String platform, boolean remotePlayEnabled)
+        {
+            this.duid = duid != null ? duid : "";
+            this.name = name != null ? name : "";
+            this.platform = platform != null && !platform.isEmpty() ? platform : "PS5";
+            this.remotePlayEnabled = remotePlayEnabled;
+        }
+    }
+
+    private static final class AccountInfo
+    {
+        final String userId;
+        @Nullable
+        final String onlineId;
+        final String accountIdBase64;
+
+        AccountInfo(String userId, @Nullable String onlineId, String accountIdBase64)
+        {
+            this.userId = userId;
+            this.onlineId = onlineId;
+            this.accountIdBase64 = accountIdBase64;
         }
     }
 
@@ -202,44 +283,88 @@ public class PsnTokenProvider
     }
 
     /**
-     * Builds the canonical PSN OAuth2 authorize URL for system browser / WebView sign-in.
-     * Uses Sony's exact registered redirect_uri ({@link #REDIRECT_URI}).
+     * Builds the exact Chiaki-NG / Sony PS Remote Play OAuth 2.0 authorize URL for
+     * WebView or system browser sign-in.
      */
     public static String buildBrowserAuthorizeUrl()
     {
+        String locale = resolveRequestLocale();
+        return AUTHORIZE_URL + "?"
+                + "service_entity=" + urlEncode("urn:service-entity:psn")
+                + "&response_type=code"
+                + "&client_id=" + urlEncode(CLIENT_ID)
+                + "&redirect_uri=" + urlEncode(REDIRECT_URI)
+                + "&scope=" + urlEncode(SCOPE)
+                + "&request_locale=" + urlEncode(locale)
+                + "&ui=pr"
+                + "&service_logo=ps"
+                + "&layout_type=popup"
+                + "&smcid=remoteplay"
+                + "&prompt=always"
+                + "&PlatformPrivacyWs1=minimal";
+    }
+
+    private static String resolveRequestLocale()
+    {
+        Locale loc = Locale.getDefault();
+        if (loc == null)
+        {
+            return "en_US";
+        }
+        String language = loc.getLanguage();
+        String country = loc.getCountry();
+        if (language == null || language.isEmpty())
+        {
+            return "en_US";
+        }
+        if (country == null || country.isEmpty())
+        {
+            return "en".equalsIgnoreCase(language) ? "en_US" : language.toLowerCase(Locale.US);
+        }
+        return language.toLowerCase(Locale.US) + "_" + country.toUpperCase(Locale.US);
+    }
+
+    private static String urlEncode(String value)
+    {
         try
         {
-            return AUTHORIZE_URL + "?" +
-                    "access_type=offline" +
-                    "&client_id=" + CLIENT_ID +
-                    "&redirect_uri=" + URLEncoder.encode(REDIRECT_URI, "UTF-8") +
-                    "&response_type=code" +
-                    "&scope=" + URLEncoder.encode(SCOPE, "UTF-8");
+            // Use %20 for spaces rather than '+' so Sony's OAuth query parser matches Chiaki-NG.
+            return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
         }
         catch (UnsupportedEncodingException e)
         {
-            // UTF-8 is always supported on Android.
             throw new IllegalStateException(e);
         }
     }
 
     /**
-     * Extracts an OAuth2 authorization code from either a full redirect URL
-     * (e.g. {@code com.scee.psxandroid.scecompcall://redirect?code=v3.xxx&cid=...})
-     * or a raw pasted authorization code string.
+     * Extracts an OAuth 2.0 authorization code from either a full redirect URL
+     * (e.g. {@code https://remoteplay.dl.playstation.net/remoteplay/redirect?code=...}
+     * or custom scheme redirect URLs) or a raw pasted authorization code token.
      */
     @Nullable
     public static String extractCodeFromInput(@Nullable String input)
     {
-        if (input == null) return null;
-        String trimmed = input.trim();
-        if (trimmed.isEmpty()) return null;
-
-        if (trimmed.contains("://") || trimmed.contains("?"))
+        if (input == null)
         {
+            return null;
+        }
+        String trimmed = input.trim();
+        if (trimmed.isEmpty())
+        {
+            return null;
+        }
+
+        if (trimmed.contains("://") || trimmed.contains("?") || trimmed.contains("code="))
+        {
+            String candidate = trimmed;
+            if (!candidate.contains("://") && !candidate.startsWith("?"))
+            {
+                candidate = "https://placeholder.local/?" + candidate;
+            }
             try
             {
-                Uri uri = Uri.parse(trimmed);
+                Uri uri = Uri.parse(candidate);
                 String code = uri.getQueryParameter("code");
                 if (code != null && !code.trim().isEmpty())
                 {
@@ -249,47 +374,212 @@ public class PsnTokenProvider
             catch (Exception ignored)
             {
             }
+            // Also check fragment (#code=...) just in case.
+            int hashIdx = trimmed.indexOf('#');
+            if (hashIdx >= 0 && hashIdx + 1 < trimmed.length())
+            {
+                try
+                {
+                    Uri fragUri = Uri.parse("https://placeholder.local/?" + trimmed.substring(hashIdx + 1));
+                    String code = fragUri.getQueryParameter("code");
+                    if (code != null && !code.trim().isEmpty())
+                    {
+                        return code.trim();
+                    }
+                }
+                catch (Exception ignored)
+                {
+                }
+            }
+            return null;
         }
 
         // Accept a raw code token if the user pasted just the code value (no spaces/URL chars).
-        if (!trimmed.contains(" ") && !trimmed.contains("://") && !trimmed.contains("&"))
+        if (!trimmed.contains(" ") && !trimmed.contains("\n") && !trimmed.contains("\r")
+                && !trimmed.contains("://") && !trimmed.contains("&") && !trimmed.contains("/"))
         {
             return trimmed;
         }
         return null;
     }
 
+    /**
+     * Converts Sony's unsigned 64-bit decimal {@code user_id} string into an 8-byte
+     * little-endian representation and encodes it with {@link Base64#NO_WRAP}.
+     *
+     * <p>API-21 safe (uses {@link BigInteger} and {@link android.util.Base64}).
+     *
+     * @throws IllegalArgumentException if {@code userIdDecimal} is null, empty, non-decimal,
+     *                                  negative, or exceeds uint64 max ({@code 2^64 - 1}).
+     */
+    @NonNull
+    public static String encodeAccountIdBase64(String userIdDecimal)
+    {
+        if (userIdDecimal == null)
+        {
+            throw new IllegalArgumentException("user_id must not be null");
+        }
+        String trimmed = userIdDecimal.trim();
+        if (trimmed.isEmpty())
+        {
+            throw new IllegalArgumentException("user_id must not be empty");
+        }
+        for (int i = 0; i < trimmed.length(); i++)
+        {
+            char c = trimmed.charAt(i);
+            if (c < '0' || c > '9')
+            {
+                throw new IllegalArgumentException("user_id must be an unsigned decimal integer");
+            }
+        }
+
+        BigInteger value;
+        try
+        {
+            value = new BigInteger(trimmed, 10);
+        }
+        catch (NumberFormatException e)
+        {
+            throw new IllegalArgumentException("Invalid decimal user_id", e);
+        }
+
+        if (value.signum() < 0 || value.compareTo(MAX_UINT64) > 0)
+        {
+            throw new IllegalArgumentException("user_id out of unsigned 64-bit range");
+        }
+
+        byte[] le = new byte[8];
+        BigInteger remaining = value;
+        for (int i = 0; i < 8; i++)
+        {
+            le[i] = (byte) (remaining.intValue() & 0xFF);
+            remaining = remaining.shiftRight(8);
+        }
+        return Base64.encodeToString(le, Base64.NO_WRAP);
+    }
+
+    /**
+     * Parses Sony's {@code cloudAssistedNavigation/v2/users/me/clients} JSON response
+     * into a list of {@link PsnConsoleDevice}.
+     */
+    @NonNull
+    public static List<PsnConsoleDevice> parseCloudClientsJson(String json)
+    {
+        List<PsnConsoleDevice> result = new ArrayList<>();
+        if (json == null || json.trim().isEmpty())
+        {
+            return result;
+        }
+        try
+        {
+            JSONObject root = new JSONObject(json);
+            JSONArray clients = root.optJSONArray("clients");
+            if (clients == null)
+            {
+                return result;
+            }
+            for (int i = 0; i < clients.length(); i++)
+            {
+                JSONObject client = clients.optJSONObject(i);
+                if (client == null)
+                {
+                    continue;
+                }
+                String duid = client.optString("duid", "").trim();
+                if (duid.isEmpty())
+                {
+                    continue;
+                }
+                JSONObject deviceObj = client.optJSONObject("device");
+                String name = "";
+                String platform = client.optString("platform", "").trim();
+                boolean remotePlayEnabled = false;
+
+                if (deviceObj != null)
+                {
+                    name = deviceObj.optString("name", "").trim();
+                    if (platform.isEmpty())
+                    {
+                        platform = deviceObj.optString("platform", "").trim();
+                    }
+                    if (platform.isEmpty())
+                    {
+                        platform = deviceObj.optString("model", "").trim();
+                    }
+                    JSONArray enabledFeatures = deviceObj.optJSONArray("enabledFeatures");
+                    if (enabledFeatures != null)
+                    {
+                        for (int j = 0; j < enabledFeatures.length(); j++)
+                        {
+                            String feature = enabledFeatures.optString(j, "");
+                            if ("remotePlay".equals(feature))
+                            {
+                                remotePlayEnabled = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (platform.isEmpty())
+                {
+                    platform = "PS5";
+                }
+                if (name.isEmpty())
+                {
+                    name = platform;
+                }
+                result.add(new PsnConsoleDevice(duid, name, platform, remotePlayEnabled));
+            }
+        }
+        catch (JSONException e)
+        {
+            LimeLog.w(TAG, "Failed to parse PSN cloud clients JSON: " + e.getMessage());
+        }
+        return result;
+    }
+
     public PsnTokenProvider(Context context)
     {
-        this.context = context.getApplicationContext();
-        this.prefs = openPrefsSafely(this.context);
-        this.http = new OkHttpClient.Builder()
+        this(context, openPrefsSafely(context), new OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(20, TimeUnit.SECONDS)
-                .build();
-        this.noRedirectHttp = this.http.newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .build();
+                .build());
     }
 
-    public void setLoginCallback(@Nullable LoginActivityCallback callback)
+    // Package-private constructor for unit testing with custom prefs / HTTP client.
+    PsnTokenProvider(Context context, SharedPreferences prefs, OkHttpClient http)
     {
-        this.loginCallback = callback;
+        this.context = context.getApplicationContext();
+        this.prefs = prefs;
+        this.http = http;
     }
 
-    public void setPsnCodeListener(@Nullable OnPsnCodeListener listener)
+    /**
+     * Returns true if credentials belonging to the current {@link #CLIENT_ID} are stored
+     * locally and either the access token is still valid or the refresh token is usable.
+     * Safe to call on the main thread.
+     */
+    public synchronized boolean hasStoredCredentials()
     {
-        this.psnCodeListener = listener;
+        if (!isStoredClientCurrent())
+        {
+            return false;
+        }
+        PsnTokens tokens = loadTokens();
+        return tokens != null && (tokens.accessTokenValid() || tokens.refreshTokenUsable());
     }
 
     /**
      * Returns the currently cached access token WITHOUT performing network I/O.
-     * Safe to call on the main thread for quick status checks.
+     * Returns {@code null} if credentials were stored by a different OAuth client ID.
      */
     @Nullable
     public synchronized String getCachedAccessToken()
     {
+        if (!isStoredClientCurrent())
+        {
+            return null;
+        }
         PsnTokens tokens = loadTokens();
         if (tokens != null && tokens.accessToken != null && !tokens.accessToken.isEmpty())
         {
@@ -299,102 +589,128 @@ public class PsnTokenProvider
     }
 
     /**
-     * Returns true if a non-expired access token or usable refresh token is stored locally.
-     * Safe to call on the main thread.
+     * Returns the cached 8-byte little-endian Base64 PSN Account ID without network I/O.
      */
-    public synchronized boolean hasStoredCredentials()
+    @Nullable
+    public synchronized String getCachedAccountIdBase64()
     {
-        PsnTokens tokens = loadTokens();
-        return tokens != null && (tokens.accessTokenValid() || tokens.refreshTokenUsable());
+        if (!isStoredClientCurrent())
+        {
+            return null;
+        }
+        return nonEmptyOrNull(prefs.getString(KEY_PSN_ACCOUNT_ID_B64, null));
     }
 
     /**
-     * Returns a currently-valid access token, silently refreshing if needed.
-     * May perform blocking network I/O — call from a background thread.
-     * If no usable refresh token exists, returns null and the caller must start
-     * the full PSN login flow.
+     * Returns the cached PSN Online ID (if returned by Sony's token info endpoint).
+     */
+    @Nullable
+    public synchronized String getCachedOnlineId()
+    {
+        if (!isStoredClientCurrent())
+        {
+            return null;
+        }
+        return nonEmptyOrNull(prefs.getString(KEY_PSN_ONLINE_ID, null));
+    }
+
+    /**
+     * Returns the cached unsigned 64-bit decimal PSN {@code user_id}.
+     */
+    @Nullable
+    public synchronized String getCachedUserId()
+    {
+        if (!isStoredClientCurrent())
+        {
+            return null;
+        }
+        return nonEmptyOrNull(prefs.getString(KEY_PSN_USER_ID, null));
+    }
+
+    /**
+     * Returns a persistent 48-character lowercase hex client DUID formatted as
+     * {@code "0000000700410080"} + 16 {@link SecureRandom} bytes in lowercase hex.
+     */
+    @NonNull
+    public synchronized String getOrCreateClientDuid()
+    {
+        String existing = prefs.getString(KEY_CLIENT_DUID, null);
+        if (existing != null
+                && existing.length() == CLIENT_DUID_TOTAL_LENGTH
+                && existing.startsWith(CLIENT_DUID_PREFIX)
+                && isLowercaseHex(existing))
+        {
+            return existing;
+        }
+
+        byte[] randomBytes = new byte[CLIENT_DUID_RANDOM_BYTES];
+        new SecureRandom().nextBytes(randomBytes);
+        String duid = CLIENT_DUID_PREFIX + bytesToLowerHex(randomBytes);
+        prefs.edit().putString(KEY_CLIENT_DUID, duid).apply();
+        return duid;
+    }
+
+    /**
+     * Returns currently valid tokens, silently refreshing if needed and populating
+     * {@code userId}/{@code onlineId}/{@code accountIdBase64} via Sony's token info
+     * endpoint if missing. May perform blocking network I/O — call from a background thread.
      */
     @Nullable
     public synchronized PsnTokens getValidTokens()
     {
+        if (!isStoredClientCurrent())
+        {
+            return null;
+        }
         PsnTokens tokens = loadTokens();
         if (tokens == null)
         {
             return null;
         }
+
+        PsnTokens active = null;
         if (tokens.accessTokenValid())
         {
-            return tokens;
+            active = tokens;
         }
-        if (tokens.refreshTokenUsable())
+        else if (tokens.refreshTokenUsable() && tokens.refreshToken != null)
         {
             try
             {
                 PsnTokens refreshed = refreshTokensBlocking(tokens.refreshToken);
-                saveTokens(refreshed);
-                return refreshed;
+                active = refreshed.withAccountInfo(tokens.userId, tokens.onlineId, tokens.accountIdBase64);
+                saveTokens(active);
             }
             catch (IOException | JSONException e)
             {
-                LimeLog.e(TAG, "Silent refresh failed", e);
+                LimeLog.e(TAG, "Silent PSN token refresh failed", e);
                 return null;
             }
         }
-        return null;
-    }
+        else
+        {
+            return null;
+        }
 
-    /**
-     * Asynchronously obtain valid tokens, refreshing if needed, then deliver on
-     * the main thread. Calls onPsnError("refresh_required") when full re-login is needed.
-     */
-    public void getValidTokensAsync(final PsnAuthListener listener)
-    {
-        new Thread(() ->
+        if (active.accountIdBase64 == null || active.accountIdBase64.isEmpty())
         {
             try
             {
-                final PsnTokens tokens = getValidTokens();
-                main.post(() ->
-                {
-                    if (tokens != null)
-                        listener.onPsnAuthenticated(tokens);
-                    else
-                        listener.onPsnError("refresh_required");
-                });
+                AccountInfo info = fetchAccountInfoBlocking(active.accessToken);
+                active = active.withAccountInfo(info.userId, info.onlineId, info.accountIdBase64);
+                saveTokens(active);
             }
             catch (Exception e)
             {
-                main.post(() -> listener.onPsnError(e.toString()));
+                LimeLog.w(TAG, "Could not backfill PSN Account ID from token info: " + e.getMessage());
             }
-        }, "PsnTokenRefresh").start();
-    }
-
-    /**
-     * Exchange an authorization code for PSN access/refresh tokens, then deliver
-     * result on the main thread via the listener.
-     */
-    public void exchangeCodeForTokens(final String code, final PsnAuthListener listener)
-    {
-        new Thread(() ->
-        {
-            try
-            {
-                final PsnTokens tokens = exchangeCodeForTokensBlocking(code);
-                saveTokens(tokens);
-                main.post(() -> listener.onPsnAuthenticated(tokens));
-            }
-            catch (Exception e)
-            {
-                LimeLog.e(TAG, "Code exchange failed", e);
-                String msg = e.getMessage() != null ? e.getMessage() : e.toString();
-                main.post(() -> listener.onPsnError(msg));
-            }
-        }, "PsnCodeExchange").start();
+        }
+        return active;
     }
 
     /**
      * Return a valid access token, refreshing silently if needed (may block on network).
-     * Call from a background thread; use {@link #getCachedAccessToken()} on the UI thread.
+     * Preserved for callers such as {@code RemotePlayInternetActivity}.
      */
     @Nullable
     public synchronized String getAccessToken()
@@ -404,128 +720,133 @@ public class PsnTokenProvider
     }
 
     /**
-     * Start the embedded WebView PSN sign-in flow (NPSSO capture).
+     * Asynchronously obtain valid tokens, refreshing if needed, then deliver on
+     * the main thread. Calls {@code onPsnError("refresh_required")} when full re-login is needed.
      */
-    public void startPsnLogin(Activity activity)
-    {
-        if (loginCallback == null)
-        {
-            throw new IllegalStateException("LoginActivityCallback not set");
-        }
-        WebView webView = loginCallback.getPsnWebView();
-        if (webView == null)
-        {
-            throw new IllegalStateException("No PSN WebView available");
-        }
-        webView.setWebViewClient(new PsnWebViewClient(psnCodeListener));
-        webView.getSettings().setJavaScriptEnabled(true);
-        webView.getSettings().setDomStorageEnabled(true);
-        loginCallback.showPsnWebView(true);
-        webView.loadUrl(SSO_COOKIE_URL);
-    }
-
-    /** Capture NPSSO from the WebView cookie store after the user signs in. */
-    @Nullable
-    public static String extractNpsso(WebView webView)
-    {
-        if (webView == null)
-        {
-            return null;
-        }
-        String cookies = CookieSyncHelper.getCookies(webView.getContext(), SSO_COOKIE_URL);
-        if (cookies == null)
-        {
-            return null;
-        }
-        for (String part : cookies.split(";"))
-        {
-            part = part.trim();
-            if (part.startsWith("npsso="))
-            {
-                return part.substring("npsso=".length());
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Exchange an NPSSO cookie for an authorization code, then exchange the code
-     * for access/refresh tokens. Delivers result on the main thread.
-     */
-    public void exchangeNpsso(final String npsso, final PsnAuthListener listener)
+    public void getValidTokensAsync(final PsnAuthListener listener)
     {
         new Thread(() ->
         {
             try
             {
-                String code = authorizeGetCode(npsso);
-                PsnTokens tokens = exchangeCodeForTokensBlocking(code);
-                saveTokens(tokens);
-                prefs.edit().putString(KEY_NPSSO, npsso).apply();
-                main.post(() -> listener.onPsnAuthenticated(tokens));
+                final PsnTokens tokens = getValidTokens();
+                postMain(() ->
+                {
+                    if (tokens != null)
+                    {
+                        listener.onPsnAuthenticated(tokens);
+                    }
+                    else
+                    {
+                        listener.onPsnError("refresh_required");
+                    }
+                });
             }
             catch (Exception e)
             {
-                LimeLog.e(TAG, "NPSSO exchange failed", e);
                 String msg = e.getMessage() != null ? e.getMessage() : e.toString();
-                main.post(() -> listener.onPsnError(msg));
+                postMain(() -> listener.onPsnError(msg));
             }
-        }, "PsnNpssoExchange").start();
+        }, "PsnTokenRefresh").start();
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Internal: authorize (NPSSO -> code)                                */
-    /* ------------------------------------------------------------------ */
-
-    private String authorizeGetCode(String npsso) throws IOException
+    /**
+     * Exchange an authorization code for PSN access/refresh tokens, look up the user's
+     * PSN Account ID via {@code GET TOKEN_URL/<access_token>}, persist all credentials,
+     * and deliver the result on the main thread.
+     */
+    public void exchangeCodeForTokens(final String code, final PsnAuthListener listener)
     {
-        Uri uri = Uri.parse(AUTHORIZE_URL).buildUpon()
-                .appendQueryParameter("access_type", "offline")
-                .appendQueryParameter("client_id", CLIENT_ID)
-                .appendQueryParameter("redirect_uri", REDIRECT_URI)
-                .appendQueryParameter("response_type", "code")
-                .appendQueryParameter("scope", SCOPE)
-                .build();
-
-        Request request = new Request.Builder()
-                .url(uri.toString())
-                .header("Cookie", "npsso=" + npsso)
-                .header("User-Agent", "remoteplay Windows")
-                .build();
-
-        try (Response response = noRedirectHttp.newCall(request).execute())
+        new Thread(() ->
         {
-            String location = response.header("Location");
-            if (location == null)
+            try
             {
-                throw new IOException("No redirect location from authorize endpoint (HTTP "
-                        + response.code() + ")");
+                PsnTokens tokens = exchangeCodeForTokensBlocking(code);
+                AccountInfo info = fetchAccountInfoBlocking(tokens.accessToken);
+                final PsnTokens complete = tokens.withAccountInfo(
+                        info.userId, info.onlineId, info.accountIdBase64);
+                synchronized (PsnTokenProvider.this)
+                {
+                    saveTokens(complete);
+                    getOrCreateClientDuid();
+                }
+                postMain(() -> listener.onPsnAuthenticated(complete));
             }
+            catch (Exception e)
+            {
+                LimeLog.e(TAG, "PSN code exchange failed", e);
+                String msg = e.getMessage() != null ? e.getMessage() : e.toString();
+                postMain(() -> listener.onPsnError(msg));
+            }
+        }, "PsnCodeExchange").start();
+    }
 
-            Uri redirect = Uri.parse(location);
-            String code = redirect.getQueryParameter("code");
-            if (code == null || code.isEmpty())
+    /**
+     * Fetches PlayStation consoles associated with the signed-in PSN account via Sony's
+     * {@code cloudAssistedNavigation} API and delivers the list on the main thread.
+     */
+    public void fetchPsnConsolesAsync(final PsnConsolesListener listener)
+    {
+        new Thread(() ->
+        {
+            try
             {
-                String err = redirect.getQueryParameter("error_description");
-                if (err == null) err = redirect.getQueryParameter("error");
-                throw new IOException("Authorization code not present in redirect"
-                        + (err != null ? " (" + err + ")" : ""));
+                PsnTokens tokens = getValidTokens();
+                if (tokens == null || tokens.accessToken == null || tokens.accessToken.isEmpty())
+                {
+                    postMain(() -> listener.onPsnConsolesError("refresh_required"));
+                    return;
+                }
+                final List<PsnConsoleDevice> consoles = fetchPsnConsolesBlocking(tokens.accessToken);
+                postMain(() -> listener.onPsnConsolesLoaded(consoles));
             }
-            return code;
-        }
+            catch (Exception e)
+            {
+                LimeLog.e(TAG, "PSN cloud console discovery failed", e);
+                String msg = e.getMessage() != null ? e.getMessage() : e.toString();
+                postMain(() -> listener.onPsnConsolesError(msg));
+            }
+        }, "PsnCloudConsoles").start();
+    }
+
+    /**
+     * Clears stored PSN OAuth tokens and account identity fields while preserving the
+     * generated client DUID.
+     */
+    public synchronized void clearTokens()
+    {
+        prefs.edit()
+                .remove(KEY_ACCESS_TOKEN)
+                .remove(KEY_REFRESH_TOKEN)
+                .remove(KEY_TOKEN_TYPE)
+                .remove(KEY_EXPIRES_AT_MS)
+                .remove(KEY_REFRESH_EXPIRES_AT_MS)
+                .remove(KEY_SCOPE)
+                .remove(KEY_ID_TOKEN)
+                .remove(KEY_OAUTH_CLIENT_ID)
+                .remove(KEY_PSN_USER_ID)
+                .remove(KEY_PSN_ONLINE_ID)
+                .remove(KEY_PSN_ACCOUNT_ID_B64)
+                .remove("npsso")
+                .apply();
     }
 
     /* ------------------------------------------------------------------ */
-    /* Internal: code -> tokens                                           */
+    /* Internal HTTP operations                                           */
     /* ------------------------------------------------------------------ */
 
     private PsnTokens exchangeCodeForTokensBlocking(String code) throws IOException, JSONException
     {
+        if (code == null || code.trim().isEmpty())
+        {
+            throw new IOException("Authorization code is empty");
+        }
+
         FormBody body = new FormBody.Builder()
                 .add("grant_type", "authorization_code")
-                .add("code", code)
+                .add("code", code.trim())
                 .add("redirect_uri", REDIRECT_URI)
-                .add("token_format", "jwt")
+                .add("scope", SCOPE)
                 .build();
 
         Request request = new Request.Builder()
@@ -542,39 +863,22 @@ public class PsnTokenProvider
             String raw = response.body() != null ? response.body().string() : "{}";
             if (!response.isSuccessful())
             {
-                throw new IOException("Token HTTP " + response.code() + ": " + raw);
+                throw new IOException("Token exchange failed (HTTP " + response.code() + "): "
+                        + summarizeOAuthError(raw));
             }
             responseBody = raw;
         }
 
-        JSONObject json = new JSONObject(responseBody);
-        String accessToken = json.optString("access_token", null);
-        String refreshToken = json.optString("refresh_token", null);
-        String tokenType = json.optString("token_type", "Bearer");
-        long expiresIn = json.optLong("expires_in", 0);
-        long refreshExpiresIn = json.optLong("refresh_token_expires_in", 0);
-        String scope = json.optString("scope", SCOPE);
-        String idToken = json.optString("id_token", null);
-
-        if (accessToken == null || accessToken.isEmpty())
-        {
-            throw new IOException("No access_token in token response");
-        }
-
-        return new PsnTokens(accessToken, refreshToken, tokenType, expiresIn,
-                refreshExpiresIn, scope, idToken);
+        return parseTokenJson(responseBody, null);
     }
-
-    /* ------------------------------------------------------------------ */
-    /* Internal: refresh (refresh_token -> new access_token)              */
-    /* ------------------------------------------------------------------ */
 
     private PsnTokens refreshTokensBlocking(String refreshToken) throws IOException, JSONException
     {
         FormBody body = new FormBody.Builder()
                 .add("grant_type", "refresh_token")
                 .add("refresh_token", refreshToken)
-                .add("token_format", "jwt")
+                .add("redirect_uri", REDIRECT_URI)
+                .add("scope", SCOPE)
                 .build();
 
         Request request = new Request.Builder()
@@ -591,127 +895,253 @@ public class PsnTokenProvider
             String raw = response.body() != null ? response.body().string() : "{}";
             if (!response.isSuccessful())
             {
-                throw new IOException("Refresh HTTP " + response.code() + ": " + raw);
+                throw new IOException("Token refresh failed (HTTP " + response.code() + "): "
+                        + summarizeOAuthError(raw));
+            }
+            responseBody = raw;
+        }
+
+        return parseTokenJson(responseBody, refreshToken);
+    }
+
+    private AccountInfo fetchAccountInfoBlocking(String accessToken) throws IOException, JSONException
+    {
+        String infoUrl = TOKEN_URL + "/" + urlEncode(accessToken);
+        Request request = new Request.Builder()
+                .url(infoUrl)
+                .get()
+                .header("Authorization", Credentials.basic(CLIENT_ID, CLIENT_SECRET))
+                .header("Accept", "application/json")
+                .header("User-Agent", "remoteplay Windows")
+                .build();
+
+        String responseBody;
+        try (Response response = http.newCall(request).execute())
+        {
+            String raw = response.body() != null ? response.body().string() : "{}";
+            if (!response.isSuccessful())
+            {
+                throw new IOException("PSN account lookup failed (HTTP " + response.code() + "): "
+                        + summarizeOAuthError(raw));
             }
             responseBody = raw;
         }
 
         JSONObject json = new JSONObject(responseBody);
-        String accessToken = json.optString("access_token", null);
-        String newRefreshToken = json.optString("refresh_token", refreshToken);
-        String tokenType = json.optString("token_type", "Bearer");
-        long expiresIn = json.optLong("expires_in", 0);
-        long refreshExpiresIn = json.optLong("refresh_token_expires_in", 0);
-        String scope = json.optString("scope", SCOPE);
-        String idToken = json.optString("id_token", null);
-
-        if (accessToken == null || accessToken.isEmpty())
+        String userId = nonEmptyOrNull(json.optString("user_id", null));
+        if (userId == null)
         {
-            throw new IOException("No access_token in refresh response");
+            throw new IOException("PSN account lookup response missing user_id");
         }
+        String onlineId = nonEmptyOrNull(json.optString("online_id", null));
+        if (onlineId == null)
+        {
+            onlineId = nonEmptyOrNull(json.optString("onlineId", null));
+        }
+        String accountIdB64 = encodeAccountIdBase64(userId);
+        return new AccountInfo(userId, onlineId, accountIdB64);
+    }
 
-        return new PsnTokens(accessToken, newRefreshToken, tokenType, expiresIn,
-                refreshExpiresIn, scope, idToken);
+    private List<PsnConsoleDevice> fetchPsnConsolesBlocking(String accessToken) throws IOException
+    {
+        Request request = new Request.Builder()
+                .url(CLOUD_CLIENTS_URL)
+                .get()
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Accept-Language", "jp")
+                .header("Accept", "application/json")
+                .build();
+
+        try (Response response = http.newCall(request).execute())
+        {
+            String raw = response.body() != null ? response.body().string() : "{}";
+            if (!response.isSuccessful())
+            {
+                throw new IOException("PSN console discovery failed (HTTP " + response.code() + "): "
+                        + summarizeOAuthError(raw));
+            }
+            return parseCloudClientsJson(raw);
+        }
+    }
+
+    private static PsnTokens parseTokenJson(String responseBody, @Nullable String fallbackRefreshToken)
+            throws IOException, JSONException
+    {
+        JSONObject json = new JSONObject(responseBody);
+        String accessToken = nonEmptyOrNull(json.optString("access_token", null));
+        if (accessToken == null)
+        {
+            throw new IOException("No access_token in token response");
+        }
+        String refreshToken = nonEmptyOrNull(json.optString("refresh_token", null));
+        if (refreshToken == null)
+        {
+            refreshToken = fallbackRefreshToken;
+        }
+        String tokenType = json.optString("token_type", "Bearer");
+        long expiresIn = json.optLong("expires_in", 0L);
+        long refreshExpiresIn = json.optLong("refresh_token_expires_in", 0L);
+        String scope = json.optString("scope", SCOPE);
+        String idToken = nonEmptyOrNull(json.optString("id_token", null));
+
+        return new PsnTokens(accessToken, refreshToken, tokenType,
+                expiresIn, refreshExpiresIn, scope, idToken);
+    }
+
+    /**
+     * Extracts a compact, non-secret error description from Sony's OAuth JSON error bodies.
+     */
+    private static String summarizeOAuthError(String rawBody)
+    {
+        if (rawBody == null || rawBody.trim().isEmpty())
+        {
+            return "empty response";
+        }
+        try
+        {
+            JSONObject obj = new JSONObject(rawBody);
+            String desc = nonEmptyOrNull(obj.optString("error_description", null));
+            String err = nonEmptyOrNull(obj.optString("error", null));
+            String code = nonEmptyOrNull(obj.optString("error_code", null));
+            StringBuilder sb = new StringBuilder();
+            if (err != null) sb.append(err);
+            if (code != null)
+            {
+                if (sb.length() > 0) sb.append(" ");
+                sb.append("(").append(code).append(")");
+            }
+            if (desc != null)
+            {
+                if (sb.length() > 0) sb.append(": ");
+                sb.append(desc);
+            }
+            if (sb.length() > 0)
+            {
+                return sb.toString();
+            }
+        }
+        catch (JSONException ignored)
+        {
+        }
+        String trimmed = rawBody.trim();
+        return trimmed.length() > 160 ? trimmed.substring(0, 160) + "..." : trimmed;
     }
 
     /* ------------------------------------------------------------------ */
     /* Persistence                                                        */
     /* ------------------------------------------------------------------ */
 
+    private boolean isStoredClientCurrent()
+    {
+        String storedClientId = prefs.getString(KEY_OAUTH_CLIENT_ID, null);
+        return CLIENT_ID.equals(storedClientId);
+    }
+
     private void saveTokens(PsnTokens tokens)
     {
         SharedPreferences.Editor editor = prefs.edit();
+        editor.putString(KEY_OAUTH_CLIENT_ID, CLIENT_ID);
         editor.putString(KEY_ACCESS_TOKEN, tokens.accessToken);
-        if (tokens.refreshToken != null)
+        if (tokens.refreshToken != null && !tokens.refreshToken.isEmpty())
+        {
             editor.putString(KEY_REFRESH_TOKEN, tokens.refreshToken);
+        }
         editor.putString(KEY_TOKEN_TYPE, tokens.tokenType);
         editor.putLong(KEY_EXPIRES_AT_MS, tokens.expiresAtMs);
         editor.putLong(KEY_REFRESH_EXPIRES_AT_MS, tokens.refreshExpiresAtMs);
         editor.putString(KEY_SCOPE, tokens.scope);
-        if (tokens.idToken != null)
+        if (tokens.idToken != null && !tokens.idToken.isEmpty())
+        {
             editor.putString(KEY_ID_TOKEN, tokens.idToken);
+        }
+        if (tokens.userId != null && !tokens.userId.isEmpty())
+        {
+            editor.putString(KEY_PSN_USER_ID, tokens.userId);
+        }
+        if (tokens.onlineId != null && !tokens.onlineId.isEmpty())
+        {
+            editor.putString(KEY_PSN_ONLINE_ID, tokens.onlineId);
+        }
+        if (tokens.accountIdBase64 != null && !tokens.accountIdBase64.isEmpty())
+        {
+            editor.putString(KEY_PSN_ACCOUNT_ID_B64, tokens.accountIdBase64);
+        }
         editor.apply();
     }
 
     @Nullable
     private PsnTokens loadTokens()
     {
-        String accessToken = prefs.getString(KEY_ACCESS_TOKEN, null);
-        if (accessToken == null || accessToken.isEmpty())
+        if (!isStoredClientCurrent())
         {
             return null;
         }
-        long expiresAtMs = prefs.getLong(KEY_EXPIRES_AT_MS, 0L);
-        long refreshExpiresAtMs = prefs.getLong(KEY_REFRESH_EXPIRES_AT_MS, 0L);
+        String accessToken = nonEmptyOrNull(prefs.getString(KEY_ACCESS_TOKEN, null));
+        if (accessToken == null)
+        {
+            return null;
+        }
         return PsnTokens.fromStored(
                 accessToken,
-                prefs.getString(KEY_REFRESH_TOKEN, null),
+                nonEmptyOrNull(prefs.getString(KEY_REFRESH_TOKEN, null)),
                 prefs.getString(KEY_TOKEN_TYPE, "Bearer"),
-                expiresAtMs,
-                refreshExpiresAtMs,
+                prefs.getLong(KEY_EXPIRES_AT_MS, 0L),
+                prefs.getLong(KEY_REFRESH_EXPIRES_AT_MS, 0L),
                 prefs.getString(KEY_SCOPE, SCOPE),
-                prefs.getString(KEY_ID_TOKEN, null)
+                nonEmptyOrNull(prefs.getString(KEY_ID_TOKEN, null)),
+                nonEmptyOrNull(prefs.getString(KEY_PSN_USER_ID, null)),
+                nonEmptyOrNull(prefs.getString(KEY_PSN_ONLINE_ID, null)),
+                nonEmptyOrNull(prefs.getString(KEY_PSN_ACCOUNT_ID_B64, null))
         );
     }
 
-    /** Clear all persisted PSN tokens (logout / revoked refresh token). */
-    public void clearTokens()
-    {
-        prefs.edit().clear().apply();
-    }
-}
+    /* ------------------------------------------------------------------ */
+    /* Utility helpers                                                    */
+    /* ------------------------------------------------------------------ */
 
-/**
- * Reads cookies for a given URL from the Android WebView CookieManager.
- */
-class CookieSyncHelper
-{
+    private void postMain(Runnable runnable)
+    {
+        if (Looper.myLooper() == Looper.getMainLooper())
+        {
+            runnable.run();
+        }
+        else
+        {
+            main.post(runnable);
+        }
+    }
+
     @Nullable
-    static String getCookies(Context context, String url)
+    private static String nonEmptyOrNull(@Nullable String s)
     {
-        try
-        {
-            android.webkit.CookieManager cookieManager = android.webkit.CookieManager.getInstance();
-            if (cookieManager == null)
-            {
-                return null;
-            }
-            return cookieManager.getCookie(url);
-        }
-        catch (Exception e)
-        {
-            return null;
-        }
-    }
-}
-
-/**
- * WebViewClient that intercepts the OAuth redirect to the custom-scheme
- * redirect_uri and reports the ?code= parameter via the listener.
- */
-class PsnWebViewClient extends WebViewClient
-{
-    private final PsnTokenProvider.OnPsnCodeListener listener;
-
-    PsnWebViewClient(@Nullable PsnTokenProvider.OnPsnCodeListener listener)
-    {
-        this.listener = listener;
+        if (s == null) return null;
+        String trimmed = s.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
-    @Override
-    public boolean shouldOverrideUrlLoading(WebView view, String url)
+    private static String bytesToLowerHex(byte[] bytes)
     {
-        Uri uri = Uri.parse(url);
-        String schemeAuthority = uri.getScheme() + "://" + uri.getAuthority();
-        if (PsnTokenProvider.REDIRECT_URI.equals(schemeAuthority))
+        char[] chars = new char[bytes.length * 2];
+        for (int i = 0; i < bytes.length; i++)
         {
-            String code = uri.getQueryParameter("code");
-            if (code != null && listener != null)
+            int v = bytes[i] & 0xFF;
+            chars[i * 2] = HEX_LOWER[v >>> 4];
+            chars[i * 2 + 1] = HEX_LOWER[v & 0x0F];
+        }
+        return new String(chars);
+    }
+
+    private static boolean isLowercaseHex(String s)
+    {
+        for (int i = 0; i < s.length(); i++)
+        {
+            char c = s.charAt(i);
+            boolean valid = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!valid)
             {
-                listener.onPsnCode(code);
-                return true;
+                return false;
             }
         }
-        return false;
+        return true;
     }
 }

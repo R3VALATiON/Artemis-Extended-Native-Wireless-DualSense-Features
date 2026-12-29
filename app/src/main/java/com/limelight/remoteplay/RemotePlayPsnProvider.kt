@@ -135,14 +135,14 @@ object PsnTarget {
     const val PS5_1 = 1000100
 }
 
-/** Sony PS Remote Play / psxandroid OAuth2 client constants (from psn-api@2.18.1 bundle). */
+/** Sony PS Remote Play OAuth 2.0 client constants (Chiaki-NG parity). */
 object PsnOAuth {
-    const val CLIENT_ID = "09515159-7237-4370-9b40-3806e67c0891"
-    const val CLIENT_SECRET = "ucPjka5tntB2KqsP"
-    const val REDIRECT_URI = "com.scee.psxandroid.scecompcall://redirect"
-    const val SCOPE = "psn:mobile.v2.core psn:clientapp"
-    const val AUTHORIZE_URL = "https://ca.account.sony.com/api/authz/v3/oauth/authorize"
-    const val TOKEN_URL = "https://ca.account.sony.com/api/authz/v3/oauth/token"
+    const val CLIENT_ID = "ba495a24-818c-472b-b12d-ff231c1b5745"
+    const val CLIENT_SECRET = "mvaiZkRsAsI1IBkY"
+    const val REDIRECT_URI = "https://remoteplay.dl.playstation.net/remoteplay/redirect"
+    const val SCOPE = "psn:clientapp referenceDataService:countryConfig.read pushNotification:webSocket.desktop.connect sessionManager:remotePlaySession.system.update"
+    const val AUTHORIZE_URL = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize"
+    const val TOKEN_URL = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/token"
     const val SSOCOOKIE_URL = "https://ca.account.sony.com/api/v1/ssocookie"
     const val GRANT_AUTHORIZATION_CODE = "authorization_code"
     const val GRANT_REFRESH_TOKEN = "refresh_token"
@@ -184,6 +184,7 @@ class RemotePlayPsnProvider(
         private const val K_SCOPE = "scope"
         private const val K_ACCESS_EXPIRY_MS = "expires_at_ms"
         private const val K_REFRESH_EXPIRY_MS = "refresh_expires_at_ms"
+        private const val K_OAUTH_CLIENT_ID = "oauth_client_id"
         private const val K_RP_REGIST_KEY_B64 = "rp_regist_key_b64"
         private const val K_RP_KEY_B64 = "rp_key_b64"
         private const val K_REGIST_TARGET = "regist_target"
@@ -302,11 +303,18 @@ class RemotePlayPsnProvider(
      */
     fun buildAuthorizeUrl(): String {
         val params = mutableListOf<String>()
-        params.add("access_type=offline")
+        params.add("service_entity=${encode("urn:service-entity:psn")}")
+        params.add("response_type=code")
         params.add("client_id=${PsnOAuth.CLIENT_ID}")
         params.add("redirect_uri=${encode(PsnOAuth.REDIRECT_URI)}")
-        params.add("response_type=code")
         params.add("scope=${encode(PsnOAuth.SCOPE)}")
+        params.add("request_locale=en_US")
+        params.add("ui=pr")
+        params.add("service_logo=ps")
+        params.add("layout_type=popup")
+        params.add("smcid=remoteplay")
+        params.add("prompt=always")
+        params.add("PlatformPrivacyWs1=minimal")
         return "${PsnOAuth.AUTHORIZE_URL}?${params.joinToString("&")}"
     }
 
@@ -371,7 +379,7 @@ class RemotePlayPsnProvider(
             .add("grant_type", PsnOAuth.GRANT_AUTHORIZATION_CODE)
             .add("code", code)
             .add("redirect_uri", PsnOAuth.REDIRECT_URI)
-            .add("token_format", PsnOAuth.TOKEN_FORMAT_JWT)
+            .add("scope", PsnOAuth.SCOPE)
             .build()
         val request = Request.Builder()
             .url(PsnOAuth.TOKEN_URL)
@@ -395,7 +403,8 @@ class RemotePlayPsnProvider(
                 val body = FormBody.Builder()
                     .add("grant_type", PsnOAuth.GRANT_REFRESH_TOKEN)
                     .add("refresh_token", refreshToken)
-                    .add("token_format", PsnOAuth.TOKEN_FORMAT_JWT)
+                    .add("redirect_uri", PsnOAuth.REDIRECT_URI)
+                    .add("scope", PsnOAuth.SCOPE)
                     .build()
                 val request = Request.Builder()
                     .url(PsnOAuth.TOKEN_URL)
@@ -457,6 +466,7 @@ class RemotePlayPsnProvider(
     private fun persistTokens(tokens: PsnTokens) {
         synchronized(lock) {
             prefs.edit()
+                .putString(K_OAUTH_CLIENT_ID, PsnOAuth.CLIENT_ID)
                 .putString(K_ACCESS_TOKEN, tokens.accessToken)
                 .putString(K_REFRESH_TOKEN, tokens.refreshToken.orEmpty())
                 .putString(K_ID_TOKEN, tokens.idToken.orEmpty())
@@ -482,6 +492,8 @@ class RemotePlayPsnProvider(
     }
 
     private fun readStoredTokens(): PsnTokens? {
+        val storedClientId = prefs.getString(K_OAUTH_CLIENT_ID, null)
+        if (storedClientId != PsnOAuth.CLIENT_ID) return null
         val accessToken = prefs.getString(K_ACCESS_TOKEN, "") ?: ""
         if (accessToken.isEmpty()) return null
         return PsnTokens(
@@ -550,4 +562,5 @@ class RemotePlayPsnProvider(
 
     private fun encode(value: String): String =
         java.net.URLEncoder.encode(value, java.nio.charset.StandardCharsets.UTF_8.toString())
+            .replace("+", "%20")
 }
