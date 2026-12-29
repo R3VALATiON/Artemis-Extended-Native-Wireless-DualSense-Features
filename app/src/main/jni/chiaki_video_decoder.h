@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+
+#ifndef ARTEMIS_CHIAKI_VIDEO_DECODER_H
+#define ARTEMIS_CHIAKI_VIDEO_DECODER_H
+
+#include <jni.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <chiaki/common.h>
+#include <chiaki/thread.h>
+#include <chiaki/log.h>
+
+typedef struct AMediaCodec AMediaCodec;
+typedef struct ANativeWindow ANativeWindow;
+
+typedef struct artemis_chiaki_video_decoder_t
+{
+	ChiakiLog *log;
+	ChiakiMutex codec_mutex;
+	AMediaCodec *codec;
+	ANativeWindow *window;
+	uint64_t timestamp_cur;
+	ChiakiThread output_thread;
+	bool output_thread_started;
+	bool shutdown_output;
+	int32_t target_width;
+	int32_t target_height;
+	ChiakiCodec target_codec;
+} ArtemisChiakiVideoDecoder;
+
+ChiakiErrorCode artemis_chiaki_video_decoder_init(
+	ArtemisChiakiVideoDecoder *decoder,
+	ChiakiLog *log,
+	int32_t target_width,
+	int32_t target_height,
+	ChiakiCodec codec);
+void artemis_chiaki_video_decoder_fini(ArtemisChiakiVideoDecoder *decoder);
+void artemis_chiaki_video_decoder_set_surface(ArtemisChiakiVideoDecoder *decoder, JNIEnv *env, jobject surface);
+bool artemis_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user);
+
+#endif

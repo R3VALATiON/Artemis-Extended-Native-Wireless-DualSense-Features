@@ -250,7 +250,8 @@ object DualSenseBridge {
             val permission = PendingIntent.getBroadcast(
                 appContext, 0,
                 Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             )
             usbManager.requestPermission(found, permission)
         } else {

@@ -136,8 +136,9 @@ object DualSenseWiredOutput {
         if (usbManager.hasPermission(device)) return
         permissionRequestPending = true
         val intent = Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName)
-        val pending = PendingIntent.getBroadcast(appContext, 0, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val pending = PendingIntent.getBroadcast(appContext, 0, intent, piFlags)
             try {
                 usbManager.requestPermission(device, pending)
                 recordDiagnosticEvent("Requested USB permission for " +

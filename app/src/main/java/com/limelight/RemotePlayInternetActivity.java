@@ -1,6 +1,9 @@
 package com.limelight;
 
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -24,6 +27,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -36,9 +40,14 @@ import androidx.core.view.WindowInsetsCompat;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.limelight.psn.PsnBrowserAuthLauncher;
+import com.limelight.psn.PsnCustomTabCallbackReceiver;
 import com.limelight.psn.PsnLoginActivity;
 import com.limelight.psn.PsnTokenProvider;
+import com.limelight.remoteplay.PlayStationLanDiscovery;
+import com.limelight.remoteplay.RegisteredConsoleStore;
 import com.limelight.remoteplay.RemotePlayLocalActivity;
+import com.limelight.remoteplay.RemotePlayStreamActivity;
 import com.limelight.utils.UiHelper;
 
 import java.util.ArrayList;
@@ -86,11 +95,15 @@ public class RemotePlayInternetActivity extends AppCompatActivity
 
     // PSN auth & cloud consoles
     private PsnTokenProvider tokenProvider;
+    private RegisteredConsoleStore consoleStore;
     private boolean hasValidToken = false;
     private boolean authBusy = false;
     private boolean fetchingConsoles = false;
+    private boolean browserAuthPending = false;
+    @Nullable private String lastHarvestedClipboardCode = null;
     @Nullable private String consolesErrorMessage = null;
     private final List<PsnTokenProvider.PsnConsoleDevice> psnConsoles = new ArrayList<>();
+    private final List<PlayStationLanDiscovery.DiscoveredConsole> lanDiscoveredConsoles = new ArrayList<>();
 
     // UI
     private LinearLayout root;
@@ -133,6 +146,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         try
         {
             tokenProvider = new PsnTokenProvider(this);
+            consoleStore = new RegisteredConsoleStore(this);
         }
         catch (Exception e)
         {
@@ -160,6 +174,20 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         super.onNewIntent(intent);
         setIntent(intent);
         handleIntentRedirect(intent);
+    }
+
+    @Override
+    protected void onResume()
+    {
+        super.onResume();
+        if (browserAuthPending && !authBusy)
+        {
+            tryHarvestCodeFromClipboard();
+        }
+        if (hasValidToken && !psnConsoles.isEmpty())
+        {
+            renderConsolesCard();
+        }
     }
 
     @Override
@@ -199,31 +227,97 @@ public class RemotePlayInternetActivity extends AppCompatActivity
     {
         hideError();
         log("Opening in-app PlayStation Network sign-in.");
-        startActivityForResult(new Intent(this, PsnLoginActivity.class), REQ_PSN_LOGIN);
+        Intent intent = new Intent(this, PsnLoginActivity.class);
+        intent.putExtra(PsnLoginActivity.EXTRA_USE_WEBVIEW, true);
+        startActivityForResult(intent, REQ_PSN_LOGIN);
     }
 
     private void openPsnInSystemBrowser()
     {
         hideError();
-        String authorizeUrl = PsnTokenProvider.buildBrowserAuthorizeUrl();
-        Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(authorizeUrl));
-        try
+        String authorizeUrl = tokenProvider != null
+                ? tokenProvider.buildAuthorizeUrl()
+                : PsnTokenProvider.buildBrowserAuthorizeUrl();
+        boolean launched = PsnBrowserAuthLauncher.launch(this, authorizeUrl, RemotePlayInternetActivity.class);
+        if (launched)
         {
-            startActivity(browserIntent);
-            log("Opened PlayStation Network sign-in in the system browser.");
+            browserAuthPending = true;
+            log("Opened PlayStation Network sign-in in Chrome Custom Tabs (passkey-compatible).");
             statusTitle.setText("Waiting for browser sign-in");
             statusTitle.setTextColor(colorOnSurface);
-            statusDetails.setText("Finish signing in in your browser, then copy the redirect URL and tap Paste redirect URL.");
+            statusDetails.setText("Finish signing in (passkeys supported). When Sony loads the redirect page, tap the checkmark (✓) in the browser bar, or Share/copy the URL back here.");
         }
-        catch (ActivityNotFoundException e)
+        else
         {
             setError("No browser app found to open PlayStation Network sign-in.");
+        }
+    }
+
+    private void tryHarvestCodeFromClipboard()
+    {
+        try
+        {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return;
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            CharSequence text = clip.getItemAt(0).coerceToText(this);
+            if (text == null) return;
+            String raw = text.toString().trim();
+            if (!raw.contains("remoteplay.dl.playstation.net") && !raw.contains("code="))
+            {
+                return;
+            }
+            String code = PsnTokenProvider.extractCodeFromInput(raw);
+            if (!TextUtils.isEmpty(code) && !code.equals(lastHarvestedClipboardCode))
+            {
+                lastHarvestedClipboardCode = code;
+                browserAuthPending = false;
+                log("Harvested PSN redirect URL automatically from clipboard.");
+                exchangeAuthCode(code);
+            }
+        }
+        catch (Throwable ignored)
+        {
         }
     }
 
     private boolean handleIntentRedirect(@Nullable Intent intent)
     {
         if (intent == null) return false;
+
+        // 1. Direct capture from Chrome Custom Tabs checkmark button
+        if (PsnCustomTabCallbackReceiver.ACTION_CAPTURE_URL.equals(intent.getAction()))
+        {
+            String captured = intent.getStringExtra(PsnCustomTabCallbackReceiver.EXTRA_CAPTURED_URL);
+            if (TextUtils.isEmpty(captured) && intent.getData() != null)
+            {
+                captured = intent.getData().toString();
+            }
+            String code = PsnTokenProvider.extractCodeFromInput(captured);
+            if (!TextUtils.isEmpty(code))
+            {
+                browserAuthPending = false;
+                log("Captured PSN authorization code from browser toolbar button.");
+                exchangeAuthCode(code);
+                return true;
+            }
+        }
+
+        // 2. Android Share sheet (Share -> Artemis)
+        if (Intent.ACTION_SEND.equals(intent.getAction()))
+        {
+            String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
+            String code = PsnTokenProvider.extractCodeFromInput(shared);
+            if (!TextUtils.isEmpty(code))
+            {
+                browserAuthPending = false;
+                log("Captured PSN authorization code via Android Share sheet.");
+                exchangeAuthCode(code);
+                return true;
+            }
+        }
+
         Uri data = intent.getData();
         if (data == null) return false;
 
@@ -420,7 +514,40 @@ public class RemotePlayInternetActivity extends AppCompatActivity
                     + (psnConsoles.size() == 1 ? " console." : " consoles."));
             renderConsolesCard();
             updateHeaderChip();
+            refreshLanDiscoveryInBackground();
         });
+    }
+
+    private void refreshLanDiscoveryInBackground()
+    {
+        new Thread(() -> {
+            List<PlayStationLanDiscovery.DiscoveredConsole> found =
+                    PlayStationLanDiscovery.discoverBlocking(getApplicationContext(), 1800, null);
+            synchronized (lanDiscoveredConsoles)
+            {
+                lanDiscoveredConsoles.clear();
+                lanDiscoveredConsoles.addAll(found);
+            }
+            if (!found.isEmpty())
+            {
+                main.post(() -> {
+                    log("LAN discovery matched " + found.size() + " console(s) on local network.");
+                    renderConsolesCard();
+                });
+            }
+        }, "psn-lan-scan").start();
+    }
+
+    @Nullable
+    private PlayStationLanDiscovery.DiscoveredConsole findCachedLanMatch(
+            @NonNull PsnTokenProvider.PsnConsoleDevice device, boolean isPs5)
+    {
+        List<PlayStationLanDiscovery.DiscoveredConsole> snapshot;
+        synchronized (lanDiscoveredConsoles)
+        {
+            snapshot = new ArrayList<>(lanDiscoveredConsoles);
+        }
+        return PlayStationLanDiscovery.matchConsole(snapshot, device.name, isPs5);
     }
 
     @Override
@@ -664,14 +791,14 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         authButton = styledPillButton(
                 getString(R.string.internet_remote_play_sign_in_psn),
                 ButtonVariant.PRIMARY,
-                v -> startInAppPsnLogin());
+                v -> openPsnInSystemBrowser());
         LinearLayout.LayoutParams fullBtnParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         fullBtnParams.setMargins(0, 0, 0, dp(10));
         accountCard.addView(authButton, fullBtnParams);
 
-        // Secondary row: Open in browser + Paste redirect URL
+        // Secondary row: In-app WebView fallback + Paste redirect URL
         LinearLayout secondaryAuthRow = new LinearLayout(this);
         secondaryAuthRow.setOrientation(LinearLayout.HORIZONTAL);
         secondaryAuthRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -679,7 +806,7 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         openBrowserButton = styledPillButton(
                 getString(R.string.internet_remote_play_open_browser),
                 ButtonVariant.TONAL,
-                v -> openPsnInSystemBrowser());
+                v -> startInAppPsnLogin());
         LinearLayout.LayoutParams leftHalf = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         leftHalf.setMarginEnd(dp(8));
@@ -887,13 +1014,21 @@ public class RemotePlayInternetActivity extends AppCompatActivity
 
         if (hasValidToken)
         {
+            boolean holepunchReady = tokenProvider != null && tokenProvider.isTokenHolepunchReady();
             statusTitle.setText(!TextUtils.isEmpty(onlineId)
                     ? "PSN signed in · " + onlineId
                     : getString(R.string.remoteplay_psn_banner_signed_in));
-            statusTitle.setTextColor(colorSuccess);
-            statusDetails.setText(!TextUtils.isEmpty(accountId)
-                    ? "Account ID ready for PSN cloud lookup and Local LAN console linking."
-                    : "Signed in, but Account ID is not cached yet. Tap Re-sign in to refresh.");
+            statusTitle.setTextColor(holepunchReady ? colorSuccess : colorOnSurface);
+            if (!holepunchReady)
+            {
+                statusDetails.setText("PSN sign-in needs one quick refresh to bind a client Device ID for PSN waking & PIN-less streaming. Tap Re-sign in to PSN.");
+            }
+            else
+            {
+                statusDetails.setText(!TextUtils.isEmpty(accountId)
+                        ? "Ready for PSN cloud waking, PIN-less auto-registration, and Local IP streaming."
+                        : "Signed in, but Account ID is not cached yet. Tap Re-sign in to refresh.");
+            }
 
             StringBuilder meta = new StringBuilder();
             if (!TextUtils.isEmpty(accountId))
@@ -1122,23 +1257,173 @@ public class RemotePlayInternetActivity extends AppCompatActivity
     private void showCloudConsoleDetailsDialog(@NonNull PsnTokenProvider.PsnConsoleDevice device)
     {
         String name = !TextUtils.isEmpty(device.name) ? device.name : "PlayStation console";
-        String platform = !TextUtils.isEmpty(device.platform) ? device.platform : "PS5";
+        String platform = !TextUtils.isEmpty(device.platform) ? device.platform.toUpperCase(Locale.US) : "PS5";
+        boolean isPs5 = platform.contains("PS5");
         String rpState = device.remotePlayEnabled
                 ? getString(R.string.internet_remote_play_console_rp_enabled)
                 : getString(R.string.internet_remote_play_console_rp_disabled);
         String duidPreview = truncateId(device.duid, 20);
 
+        RegisteredConsoleStore.RegisteredConsole saved = consoleStore != null
+                ? consoleStore.findByDuid(device.duid) : null;
+        if (saved == null && consoleStore != null && !TextUtils.isEmpty(device.name))
+        {
+            saved = consoleStore.findByNickname(device.name);
+        }
+        final RegisteredConsoleStore.RegisteredConsole matchedSaved = saved;
+        final PlayStationLanDiscovery.DiscoveredConsole lanMatch = findCachedLanMatch(device, isPs5);
+        final String resolvedLocalIp = (lanMatch != null && !TextUtils.isEmpty(lanMatch.address))
+                ? lanMatch.address
+                : (matchedSaved != null && !TextUtils.isEmpty(matchedSaved.hostAddress)
+                        ? matchedSaved.hostAddress
+                        : null);
+        String pairedStatus = (matchedSaved != null && !TextUtils.isEmpty(matchedSaved.registKeyHex))
+                ? "Registered (PSN key saved)"
+                : "Auto-registers via PSN token (no 8-digit code needed)";
+
         String message = "Console: " + name + "\n"
                 + "Platform: " + platform + "\n"
                 + "Remote Play: " + rpState + "\n"
-                + "Device ID: " + duidPreview + "\n\n"
+                + "Device ID: " + duidPreview + "\n"
+                + (resolvedLocalIp != null ? "Local IP: " + resolvedLocalIp + " (discovered on LAN)\n" : "Local IP: auto-scan on connect\n")
+                + "Pairing: " + pairedStatus + "\n\n"
                 + getString(R.string.internet_remote_play_cloud_console_note);
 
         new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.internet_remote_play_cloud_console_title)
+                .setTitle(name)
                 .setMessage(message)
-                .setPositiveButton(R.string.remoteplay_details_close, null)
-                .setNeutralButton(R.string.internet_remote_play_open_local_short, (d, which) -> openLocalRemotePlay())
+                .setPositiveButton("Connect over PSN", (d, which) ->
+                        launchPsnStream(device, isPs5, matchedSaved))
+                .setNeutralButton("Connect over Local IP", (d, which) ->
+                        connectLocalIpWithAutoDiscovery(device, isPs5, matchedSaved, resolvedLocalIp))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void launchPsnStream(@NonNull PsnTokenProvider.PsnConsoleDevice device,
+                                 boolean isPs5,
+                                 @Nullable RegisteredConsoleStore.RegisteredConsole saved)
+    {
+        String name = !TextUtils.isEmpty(device.name) ? device.name : "PlayStation";
+        log("Starting PSN Remote Play session for " + name + " (no 8-digit code needed)…");
+        Intent intent = RemotePlayStreamActivity.buildPsnIntent(
+                this,
+                name,
+                isPs5,
+                device.duid,
+                saved != null ? saved.registKeyHex : null,
+                saved != null ? saved.rpKeyBase64 : null);
+        startActivity(intent);
+    }
+
+    /**
+     * Connects directly over Local IP using the discovered LAN IP matching this console's name
+     * and the user's PSN token (no IP prompt and no 8-digit pairing PIN needed).
+     * Only falls back to an IP input dialog if no matching console answers LAN UDP discovery.
+     */
+    private void connectLocalIpWithAutoDiscovery(@NonNull PsnTokenProvider.PsnConsoleDevice device,
+                                                 boolean isPs5,
+                                                 @Nullable RegisteredConsoleStore.RegisteredConsole saved,
+                                                 @Nullable String preResolvedIp)
+    {
+        String name = !TextUtils.isEmpty(device.name) ? device.name : "PlayStation";
+        if (!TextUtils.isEmpty(preResolvedIp))
+        {
+            launchLocalStream(device, isPs5, saved, preResolvedIp);
+            return;
+        }
+
+        log("Scanning local network for " + name + "…");
+        Toast.makeText(this, "Locating " + name + " on local network…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            List<PlayStationLanDiscovery.DiscoveredConsole> found =
+                    PlayStationLanDiscovery.discoverBlocking(getApplicationContext(), 2500, name);
+            synchronized (lanDiscoveredConsoles)
+            {
+                if (!found.isEmpty())
+                {
+                    lanDiscoveredConsoles.clear();
+                    lanDiscoveredConsoles.addAll(found);
+                }
+            }
+            PlayStationLanDiscovery.DiscoveredConsole match =
+                    PlayStationLanDiscovery.matchConsole(found, name, isPs5);
+            main.post(() -> {
+                if (isFinishing()) return;
+                if (match != null && !TextUtils.isEmpty(match.address))
+                {
+                    log("Discovered " + match.name + " at " + match.address + " on LAN.");
+                    launchLocalStream(device, isPs5, saved, match.address);
+                }
+                else
+                {
+                    log("Could not auto-discover " + name + " on LAN; asking for IP fallback.");
+                    promptLocalIpFallback(device, isPs5, saved);
+                }
+            });
+        }, "psn-lan-resolve").start();
+    }
+
+    private void launchLocalStream(@NonNull PsnTokenProvider.PsnConsoleDevice device,
+                                   boolean isPs5,
+                                   @Nullable RegisteredConsoleStore.RegisteredConsole saved,
+                                   @NonNull String ip)
+    {
+        String name = !TextUtils.isEmpty(device.name) ? device.name : "PlayStation";
+        log("Starting Local IP Remote Play session for " + name + " at " + ip + " using PSN token…");
+        Intent intent = RemotePlayStreamActivity.buildLocalIntent(
+                this,
+                name,
+                isPs5,
+                ip,
+                device.duid,
+                saved != null ? saved.registKeyHex : null,
+                saved != null ? saved.rpKeyBase64 : null);
+        startActivity(intent);
+    }
+
+    private void promptLocalIpFallback(@NonNull PsnTokenProvider.PsnConsoleDevice device,
+                                       boolean isPs5,
+                                       @Nullable RegisteredConsoleStore.RegisteredConsole saved)
+    {
+        String name = !TextUtils.isEmpty(device.name) ? device.name : "PlayStation";
+        EditText ipInput = new EditText(this);
+        ipInput.setHint("e.g. 192.168.2.50");
+        ipInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        ipInput.setSingleLine(true);
+        ipInput.setMinHeight(dp(48));
+        ipInput.setBackgroundResource(R.drawable.bg_m3_input_field);
+        ipInput.setPadding(dp(14), dp(12), dp(14), dp(12));
+        ipInput.setTextColor(colorOnSurface);
+        ipInput.setHintTextColor(colorOnSurfaceVariant);
+        if (saved != null && !TextUtils.isEmpty(saved.hostAddress))
+        {
+            ipInput.setText(saved.hostAddress);
+        }
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(20), dp(12), dp(20), dp(4));
+        container.addView(ipInput, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        String msg = name + " wasn't detected via LAN broadcast. Enter its local IP address to connect directly over LAN using your PSN token (no 8-digit code needed).";
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Connect over Local IP · " + name)
+                .setMessage(msg)
+                .setView(container)
+                .setPositiveButton("Connect", (d, which) -> {
+                    String ip = ipInput.getText() != null ? ipInput.getText().toString().trim() : "";
+                    if (TextUtils.isEmpty(ip))
+                    {
+                        setError("Please enter your console's local IP address.");
+                        return;
+                    }
+                    launchLocalStream(device, isPs5, saved, ip);
+                })
+                .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
 

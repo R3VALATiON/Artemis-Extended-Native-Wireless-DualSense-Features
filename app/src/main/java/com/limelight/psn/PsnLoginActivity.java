@@ -2,6 +2,9 @@ package com.limelight.psn;
 
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -68,6 +71,7 @@ public class PsnLoginActivity extends AppCompatActivity implements PsnTokenProvi
     public static final String EXTRA_ACCOUNT_ID_B64 = "psn_account_id_b64";
     public static final String EXTRA_ONLINE_ID = "psn_online_id";
     public static final String EXTRA_USER_ID = "psn_user_id";
+    public static final String EXTRA_USE_WEBVIEW = "psn_use_webview";
 
     // Resolved Material 3 Expressive Dark colors
     private int colorSurface;
@@ -101,6 +105,9 @@ public class PsnLoginActivity extends AppCompatActivity implements PsnTokenProvi
 
     private boolean codeHandled = false;
     private boolean exchanging = false;
+    private boolean browserLaunched = false;
+    private boolean webViewMode = false;
+    private String lastOfferedClipboardCode = null;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState)
@@ -115,7 +122,38 @@ public class PsnLoginActivity extends AppCompatActivity implements PsnTokenProvi
         setContentView(buildContentView());
         applyWindowInsets();
 
-        initWebViewOrFallback();
+        webViewMode = getIntent() != null && getIntent().getBooleanExtra(EXTRA_USE_WEBVIEW, false);
+        if (handleCapturedIntent(getIntent()))
+        {
+            return;
+        }
+        if (webViewMode)
+        {
+            initWebViewOrFallback();
+        }
+        else
+        {
+            showBrowserFirstCard();
+            openInExternalBrowser();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent)
+    {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleCapturedIntent(intent);
+    }
+
+    @Override
+    protected void onResume()
+    {
+        super.onResume();
+        if (browserLaunched && !codeHandled && !exchanging)
+        {
+            tryHarvestCodeFromClipboard();
+        }
     }
 
     @Override
@@ -436,7 +474,7 @@ public class PsnLoginActivity extends AppCompatActivity implements PsnTokenProvi
             progressBar.setIndeterminate(false);
             progressBar.setProgress(15);
             progressBar.setVisibility(View.VISIBLE);
-            wv.loadUrl(PsnTokenProvider.buildBrowserAuthorizeUrl());
+            wv.loadUrl(tokenProvider.buildAuthorizeUrl());
         }
         catch (Throwable t)
         {
@@ -665,20 +703,146 @@ public class PsnLoginActivity extends AppCompatActivity implements PsnTokenProvi
 
     private void openInExternalBrowser()
     {
-        String url = PsnTokenProvider.buildBrowserAuthorizeUrl();
-        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-        intent.addCategory(Intent.CATEGORY_BROWSABLE);
-        try
+        String url = tokenProvider.buildAuthorizeUrl();
+        boolean launched = PsnBrowserAuthLauncher.launch(this, url, PsnLoginActivity.class);
+        if (launched)
         {
-            startActivity(intent);
-            showBanner(false, "Opened in browser",
-                    "After signing in, copy the redirect page URL from your browser's address bar and tap Paste URL.");
+            browserLaunched = true;
+            showBanner(false, "Sign in with your browser (Passkey Ready)",
+                    "Complete PSN sign-in in Chrome. Once Sony shows the \"redirect\" page, tap the checkmark (✓) in the browser bar—or copy/Share the URL back here.");
         }
-        catch (ActivityNotFoundException e)
+        else
         {
             showBanner(true, "No browser found",
-                    "Could not open an external browser on this device.");
+                    "Could not open an external browser on this device. Switching to in-app WebView.");
+            initWebViewOrFallback();
         }
+    }
+
+    private boolean handleCapturedIntent(@Nullable Intent intent)
+    {
+        if (intent == null || codeHandled) return false;
+        String candidate = intent.getStringExtra(PsnCustomTabCallbackReceiver.EXTRA_CAPTURED_URL);
+        if (TextUtils.isEmpty(candidate) && intent.getData() != null)
+        {
+            candidate = intent.getData().toString();
+        }
+        if (TextUtils.isEmpty(candidate) && Intent.ACTION_SEND.equals(intent.getAction()))
+        {
+            candidate = intent.getStringExtra(Intent.EXTRA_TEXT);
+        }
+        if (TextUtils.isEmpty(candidate)) return false;
+        String code = PsnTokenProvider.extractCodeFromInput(candidate);
+        if (!TextUtils.isEmpty(code))
+        {
+            codeHandled = true;
+            startCodeExchange(code);
+            return true;
+        }
+        return false;
+    }
+
+    private void tryHarvestCodeFromClipboard()
+    {
+        try
+        {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return;
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            CharSequence text = clip.getItemAt(0).coerceToText(this);
+            if (text == null) return;
+            String raw = text.toString().trim();
+            if (!raw.contains("remoteplay.dl.playstation.net") && !raw.contains("code="))
+            {
+                return;
+            }
+            String code = PsnTokenProvider.extractCodeFromInput(raw);
+            if (!TextUtils.isEmpty(code) && !code.equals(lastOfferedClipboardCode))
+            {
+                lastOfferedClipboardCode = code;
+                codeHandled = true;
+                showBanner(false, "PSN redirect link detected from clipboard",
+                        "Completing PlayStation Network sign-in automatically…");
+                startCodeExchange(code);
+            }
+        }
+        catch (Throwable ignored)
+        {
+        }
+    }
+
+    private void showBrowserFirstCard()
+    {
+        progressBar.setVisibility(View.GONE);
+        contentFrame.removeAllViews();
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.bg_m3_card);
+        card.setPadding(dp(20), dp(20), dp(20), dp(20));
+
+        TextView heading = new TextView(this);
+        heading.setText("Browser PSN Sign-In (Passkey Ready)");
+        heading.setTextSize(18);
+        heading.setTextColor(colorOnSurface);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        card.addView(heading);
+
+        TextView body = new TextView(this);
+        body.setText("Your system browser is used by default so Passkeys and saved passwords work properly.\n\n"
+                + "1. Complete sign-in on Sony's page until the address bar reaches /remoteplay/redirect?code=…\n"
+                + "2. Tap the checkmark (✓) button in the browser toolbar to finish immediately—or copy the URL and return here (it is harvested automatically).");
+        body.setTextSize(14);
+        body.setTextColor(colorOnSurfaceVariant);
+        body.setPadding(0, dp(8), 0, dp(16));
+        card.addView(body);
+
+        MaterialButton openBtn = new MaterialButton(this);
+        openBtn.setText("Open PSN Sign-In in Browser");
+        openBtn.setAllCaps(false);
+        openBtn.setMinHeight(dp(48));
+        openBtn.setCornerRadius(dp(999));
+        openBtn.setBackgroundTintList(ColorStateList.valueOf(colorPrimary));
+        openBtn.setTextColor(colorOnPrimary);
+        openBtn.setOnClickListener(v -> openInExternalBrowser());
+        LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        openParams.setMargins(0, 0, 0, dp(10));
+        card.addView(openBtn, openParams);
+
+        MaterialButton pasteBtn = new MaterialButton(this);
+        pasteBtn.setText("Paste redirect URL");
+        pasteBtn.setAllCaps(false);
+        pasteBtn.setMinHeight(dp(48));
+        pasteBtn.setCornerRadius(dp(999));
+        pasteBtn.setBackgroundTintList(ColorStateList.valueOf(colorSecondaryContainer));
+        pasteBtn.setTextColor(colorOnSecondaryContainer);
+        pasteBtn.setOnClickListener(v -> showPasteRedirectDialog());
+        LinearLayout.LayoutParams pasteParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pasteParams.setMargins(0, 0, 0, dp(10));
+        card.addView(pasteBtn, pasteParams);
+
+        MaterialButton webViewFallbackBtn = new MaterialButton(this);
+        webViewFallbackBtn.setText("Use built-in WebView (password-only fallback)");
+        webViewFallbackBtn.setAllCaps(false);
+        webViewFallbackBtn.setMinHeight(dp(44));
+        webViewFallbackBtn.setCornerRadius(dp(999));
+        webViewFallbackBtn.setBackgroundTintList(ColorStateList.valueOf(colorSurfaceContainerHigh));
+        webViewFallbackBtn.setTextColor(colorOnSurfaceVariant);
+        webViewFallbackBtn.setOnClickListener(v -> {
+            webViewMode = true;
+            initWebViewOrFallback();
+        });
+        card.addView(webViewFallbackBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardParams.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        cardParams.setMargins(dp(16), dp(24), dp(16), dp(16));
+        contentFrame.addView(card, cardParams);
     }
 
     private void showPasteRedirectDialog()

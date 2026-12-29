@@ -86,6 +86,7 @@ public class PsnTokenProvider
     public static final String KEY_PSN_ONLINE_ID = "psn_online_id";
     public static final String KEY_PSN_ACCOUNT_ID_B64 = "psn_account_id_b64";
     public static final String KEY_CLIENT_DUID = "psn_client_duid";
+    public static final String KEY_TOKEN_HAS_DUID = "psn_token_has_duid";
 
     private static final String CLIENT_DUID_PREFIX = "0000000700410080";
     private static final int CLIENT_DUID_RANDOM_BYTES = 16;
@@ -285,9 +286,24 @@ public class PsnTokenProvider
     /**
      * Builds the exact Chiaki-NG / Sony PS Remote Play OAuth 2.0 authorize URL for
      * WebView or system browser sign-in.
+     * Includes a client {@code duid} parameter as required by Sony's push-notification
+     * WebSocket and PSN holepunch Remote Play session endpoints.
      */
     public static String buildBrowserAuthorizeUrl()
     {
+        return buildBrowserAuthorizeUrl(generateClientDuid());
+    }
+
+    /**
+     * Builds the Sony PS Remote Play OAuth 2.0 authorize URL bound to a specific
+     * 48-char lowercase hex client {@code duid}.
+     */
+    public static String buildBrowserAuthorizeUrl(@Nullable String clientDuid)
+    {
+        String duid = (clientDuid != null && clientDuid.length() == CLIENT_DUID_TOTAL_LENGTH
+                && clientDuid.startsWith(CLIENT_DUID_PREFIX) && isLowercaseHex(clientDuid))
+                ? clientDuid
+                : generateClientDuid();
         String locale = resolveRequestLocale();
         return AUTHORIZE_URL + "?"
                 + "service_entity=" + urlEncode("urn:service-entity:psn")
@@ -295,6 +311,7 @@ public class PsnTokenProvider
                 + "&client_id=" + urlEncode(CLIENT_ID)
                 + "&redirect_uri=" + urlEncode(REDIRECT_URI)
                 + "&scope=" + urlEncode(SCOPE)
+                + "&duid=" + urlEncode(duid)
                 + "&request_locale=" + urlEncode(locale)
                 + "&ui=pr"
                 + "&service_logo=ps"
@@ -302,6 +319,36 @@ public class PsnTokenProvider
                 + "&smcid=remoteplay"
                 + "&prompt=always"
                 + "&PlatformPrivacyWs1=minimal";
+    }
+
+    /**
+     * Builds the OAuth authorize URL bound to this device's persistent client DUID.
+     */
+    @NonNull
+    public synchronized String buildAuthorizeUrl()
+    {
+        return buildBrowserAuthorizeUrl(getOrCreateClientDuid());
+    }
+
+    /**
+     * Generates a fresh 48-character lowercase hex client DUID matching Chiaki-NG's
+     * {@code chiaki_holepunch_generate_client_device_uid}.
+     */
+    @NonNull
+    public static String generateClientDuid()
+    {
+        byte[] randomBytes = new byte[CLIENT_DUID_RANDOM_BYTES];
+        new SecureRandom().nextBytes(randomBytes);
+        return CLIENT_DUID_PREFIX + bytesToLowerHex(randomBytes);
+    }
+
+    /**
+     * Returns true if the currently stored PSN token was issued with a bound client DUID
+     * (required by Sony's push-notification WebSocket for PSN holepunch / auto-registration).
+     */
+    public synchronized boolean isTokenHolepunchReady()
+    {
+        return isStoredClientCurrent() && prefs.getBoolean(KEY_TOKEN_HAS_DUID, false);
     }
 
     private static String resolveRequestLocale()
@@ -643,9 +690,7 @@ public class PsnTokenProvider
             return existing;
         }
 
-        byte[] randomBytes = new byte[CLIENT_DUID_RANDOM_BYTES];
-        new SecureRandom().nextBytes(randomBytes);
-        String duid = CLIENT_DUID_PREFIX + bytesToLowerHex(randomBytes);
+        String duid = generateClientDuid();
         prefs.edit().putString(KEY_CLIENT_DUID, duid).apply();
         return duid;
     }
@@ -769,6 +814,7 @@ public class PsnTokenProvider
                 {
                     saveTokens(complete);
                     getOrCreateClientDuid();
+                    prefs.edit().putBoolean(KEY_TOKEN_HAS_DUID, true).apply();
                 }
                 postMain(() -> listener.onPsnAuthenticated(complete));
             }
@@ -827,6 +873,7 @@ public class PsnTokenProvider
                 .remove(KEY_PSN_USER_ID)
                 .remove(KEY_PSN_ONLINE_ID)
                 .remove(KEY_PSN_ACCOUNT_ID_B64)
+                .remove(KEY_TOKEN_HAS_DUID)
                 .remove("npsso")
                 .apply();
     }

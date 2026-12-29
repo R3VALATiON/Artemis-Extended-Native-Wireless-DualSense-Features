@@ -1029,18 +1029,12 @@ Java_com_limelight_RemotePlayInternetActivity_setPsnAccessToken(JNIEnv *env, job
     LOGI("PSN access token stored");
 }
 
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
-    (void)vm;
-    (void)reserved;
+void artemis_chiaki_legacy_on_load(void) {
     g_lib_initialized = true;
-    LOGI("Chiaki JNI library loaded (local regist + OpenSSL rpcrypt enabled, initialized=%d)",
-         g_lib_initialized ? 1 : 0);
-    return JNI_VERSION_1_6;
+    LOGI("Chiaki JNI library loaded (libchiaki core + local regist enabled)");
 }
 
-JNIEXPORT void JNICALL JNI_OnUnload(JavaVM *vm, void *reserved) {
-    (void)vm;
-    (void)reserved;
+void artemis_chiaki_legacy_on_unload(void) {
     pthread_mutex_lock(&g_state_lock);
     store_psn_token_locked(NULL);
     g_lib_initialized = false;

@@ -203,6 +203,9 @@ dependencies {
     // Remote Play PSN token storage: EncryptedSharedPreferences backed by Android Keystore.
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
 
+    // Browser-first passkey-compatible PSN OAuth via Chrome Custom Tabs.
+    implementation 'androidx.browser:browser:1.8.0'
+
     // Unit test dependencies
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'androidx.test:core:1.7.0'

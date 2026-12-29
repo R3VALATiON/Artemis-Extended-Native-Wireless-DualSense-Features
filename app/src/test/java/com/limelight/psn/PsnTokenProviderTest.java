@@ -85,6 +85,10 @@ public class PsnTokenProviderTest
             assertEquals(PsnTokenProvider.CLIENT_ID, uri.getQueryParameter("client_id"));
             assertEquals(PsnTokenProvider.REDIRECT_URI, uri.getQueryParameter("redirect_uri"));
             assertEquals(PsnTokenProvider.SCOPE, uri.getQueryParameter("scope"));
+            String duid = uri.getQueryParameter("duid");
+            assertNotNull("duid query parameter is required for Sony push WS / holepunch", duid);
+            assertEquals(48, duid.length());
+            assertTrue(duid.startsWith("0000000700410080"));
             assertEquals("en_US", uri.getQueryParameter("request_locale"));
             assertEquals("pr", uri.getQueryParameter("ui"));
             assertEquals("ps", uri.getQueryParameter("service_logo"));

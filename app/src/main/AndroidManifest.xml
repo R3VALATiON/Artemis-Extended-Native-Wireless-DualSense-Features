@@ -45,6 +45,18 @@
         android:name="android.hardware.type.pc"
         android:required="false"/>
 
+    <!-- Android 11+ (API 30+) package visibility for Chrome Custom Tabs / external browser PSN sign-in -->
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:name=".ArtemisApplication"
         android:allowBackup="true"
@@ -273,7 +285,8 @@
 
         <activity
             android:name=".psn.PsnLoginActivity"
-            android:exported="false"
+            android:exported="true"
+            android:launchMode="singleTop"
             android:resizeableActivity="true"
             android:enableOnBackInvokedCallback="true"
             android:windowSoftInputMode="adjustResize"
@@ -282,6 +295,22 @@
             <meta-data android:name="WindowManagerPreference:FreeformWindowSize" android:value="system-default" />
             <meta-data android:name="WindowManagerPreference:FreeformWindowOrientation" android:value="landscape" />
         </activity>
+
+        <activity
+            android:name=".remoteplay.RemotePlayStreamActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:screenOrientation="sensorLandscape"
+            android:enableOnBackInvokedCallback="true"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
+            android:theme="@style/StreamTheme">
+            <meta-data android:name="WindowManagerPreference:FreeformWindowSize" android:value="system-default" />
+            <meta-data android:name="WindowManagerPreference:FreeformWindowOrientation" android:value="landscape" />
+        </activity>
+
+        <receiver
+            android:name=".psn.PsnCustomTabCallbackReceiver"
+            android:exported="true" />
 
         <activity
             android:name=".RemotePlayInternetActivity"
@@ -305,6 +334,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="com.r3valation.artemis.dualsense" android:host="psn-redirect" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

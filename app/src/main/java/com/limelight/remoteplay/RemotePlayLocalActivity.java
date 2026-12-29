@@ -361,7 +361,7 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
             postToast(getString(R.string.remoteplay_manual_ip_invalid));
             return;
         }
-        RegisteredConsoleStore.RegisteredConsole existing = findRegistered(addr, null);
+        RegisteredConsoleStore.RegisteredConsole existing = findRegistered(addr, null, null);
         if (existing != null) {
             RemotePlayHost existingHost = mergeSavedAndLive(existing, getLiveHostByAddress(addr));
             showRegisteredConsoleDetailsDialog(existingHost, existing);
@@ -432,7 +432,9 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
     }
 
     @Nullable
-    private RegisteredConsoleStore.RegisteredConsole findRegistered(@Nullable String address, @Nullable String mac) {
+    private RegisteredConsoleStore.RegisteredConsole findRegistered(@Nullable String address,
+                                                                    @Nullable String mac,
+                                                                    @Nullable String name) {
         if (consoleStore == null) {
             return null;
         }
@@ -444,7 +446,13 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
                 }
             }
             if (!TextUtils.isEmpty(address)) {
-                return consoleStore.findByAddress(address);
+                RegisteredConsoleStore.RegisteredConsole byAddr = consoleStore.findByAddress(address);
+                if (byAddr != null) {
+                    return byAddr;
+                }
+            }
+            if (!TextUtils.isEmpty(name)) {
+                return consoleStore.findByNickname(name);
             }
         } catch (Exception e) {
             LimeLog.w(TAG, "Failed to query RegisteredConsoleStore: " + e.getMessage());
@@ -476,6 +484,7 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
 
         Map<String, RemotePlayHost> liveByAddr = new LinkedHashMap<>();
         Map<String, RemotePlayHost> liveByMac = new LinkedHashMap<>();
+        Map<String, RemotePlayHost> liveByName = new LinkedHashMap<>();
         for (RemotePlayHost live : liveSnapshot) {
             if (!TextUtils.isEmpty(live.address)) {
                 liveByAddr.put(live.address.trim().toLowerCase(Locale.US), live);
@@ -483,6 +492,10 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
             String normMac = normalizeMac(live.mac);
             if (!TextUtils.isEmpty(normMac)) {
                 liveByMac.put(normMac, live);
+            }
+            String normName = PlayStationLanDiscovery.normalizeName(live.name);
+            if (!normName.isEmpty()) {
+                liveByName.put(normName, live);
             }
         }
 
@@ -497,9 +510,13 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
             }
             String normAddr = saved.hostAddress != null ? saved.hostAddress.trim().toLowerCase(Locale.US) : "";
             String normMac = normalizeMac(saved.serverMac);
+            String normName = PlayStationLanDiscovery.normalizeName(saved.nickname);
             RemotePlayHost live = !TextUtils.isEmpty(normMac) ? liveByMac.get(normMac) : null;
             if (live == null && !TextUtils.isEmpty(normAddr)) {
                 live = liveByAddr.get(normAddr);
+            }
+            if (live == null && !normName.isEmpty()) {
+                live = liveByName.get(normName);
             }
 
             RemotePlayHost item = mergeSavedAndLive(saved, live);
@@ -920,12 +937,111 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
     private void onConsoleSelected(@NonNull RemotePlayHost host) {
         RegisteredConsoleStore.RegisteredConsole saved = host.savedConsole != null
                 ? host.savedConsole
-                : findRegistered(host.address, host.mac);
+                : findRegistered(host.address, host.mac, host.name);
         if (saved != null) {
+            String address = !TextUtils.isEmpty(host.address) ? host.address : saved.hostAddress;
+            if (!TextUtils.isEmpty(address)) {
+                showRegisteredConsoleDetailsDialog(host, saved);
+                return;
+            }
             showRegisteredConsoleDetailsDialog(host, saved);
         } else {
+            if (tokenProvider != null && tokenProvider.hasStoredCredentials()) {
+                tryConnectLocalWithPsnToken(host);
+                return;
+            }
             showRegisterConsoleDialog(host, null);
         }
+    }
+
+    /**
+     * When the user is already signed in with PSN, tapping a discovered Local IP console
+     * resolves its PSN DUID automatically and connects over Local IP using the PSN token
+     * (auto-registering with zero 8-digit pairing PIN needed), falling back to the manual
+     * 8-digit PIN dialog only if the console isn't linked to this PSN account.
+     */
+    private void tryConnectLocalWithPsnToken(@NonNull RemotePlayHost host) {
+        postToast("Checking PSN token for " + host.name + "…");
+        tokenProvider.fetchPsnConsolesAsync(new PsnTokenProvider.PsnConsolesListener() {
+            @Override
+            public void onPsnConsolesLoaded(List<PsnTokenProvider.PsnConsoleDevice> devices) {
+                PsnTokenProvider.PsnConsoleDevice match = matchPsnConsole(host, devices);
+                mainHandler.post(() -> {
+                    if (isFinishing()) return;
+                    if (match != null && !TextUtils.isEmpty(match.duid)) {
+                        boolean isPs5 = (match.platform != null && match.platform.toUpperCase(Locale.US).contains("PS5"))
+                                || (host.type != null && host.type.toUpperCase(Locale.US).contains("PS5"));
+                        String title = !TextUtils.isEmpty(host.name) ? host.name : match.name;
+                        new MaterialAlertDialogBuilder(RemotePlayLocalActivity.this)
+                                .setTitle(title)
+                                .setMessage("Found this console on your PSN account (" + match.name + ").\n\n"
+                                        + "Local IP: " + host.address + "\n"
+                                        + "Connect directly over Local IP using your PSN token (no 8-digit code required)?")
+                                .setPositiveButton("Connect over Local IP", (d, w) -> {
+                                    Intent intent = RemotePlayStreamActivity.buildLocalIntent(
+                                            RemotePlayLocalActivity.this,
+                                            title,
+                                            isPs5,
+                                            host.address,
+                                            match.duid,
+                                            null,
+                                            null);
+                                    startActivity(intent);
+                                })
+                                .setNeutralButton("Connect over PSN", (d, w) -> {
+                                    Intent intent = RemotePlayStreamActivity.buildPsnIntent(
+                                            RemotePlayLocalActivity.this,
+                                            title,
+                                            isPs5,
+                                            match.duid,
+                                            null,
+                                            null);
+                                    startActivity(intent);
+                                })
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .show();
+                    } else {
+                        showRegisterConsoleDialog(host, null);
+                    }
+                });
+            }
+
+            @Override
+            public void onPsnConsolesError(String error) {
+                LimeLog.w(TAG, "PSN console lookup failed, falling back to manual dialog: " + error);
+                mainHandler.post(() -> {
+                    if (!isFinishing()) showRegisterConsoleDialog(host, null);
+                });
+            }
+        });
+    }
+
+    @Nullable
+    private static PsnTokenProvider.PsnConsoleDevice matchPsnConsole(
+            @NonNull RemotePlayHost host,
+            @Nullable List<PsnTokenProvider.PsnConsoleDevice> devices) {
+        if (devices == null || devices.isEmpty()) return null;
+        String hostName = PlayStationLanDiscovery.normalizeName(host.name);
+        for (PsnTokenProvider.PsnConsoleDevice d : devices) {
+            if (d != null && !TextUtils.isEmpty(d.duid) && !TextUtils.isEmpty(d.name)
+                    && PlayStationLanDiscovery.normalizeName(d.name).equals(hostName)) {
+                return d;
+            }
+        }
+        boolean hostIsPs5 = host.type != null && host.type.toUpperCase(Locale.US).contains("PS5");
+        PsnTokenProvider.PsnConsoleDevice fallback = null;
+        int samePlatformCount = 0;
+        for (PsnTokenProvider.PsnConsoleDevice d : devices) {
+            if (d == null || TextUtils.isEmpty(d.duid)) continue;
+            boolean devIsPs5 = d.platform != null && d.platform.toUpperCase(Locale.US).contains("PS5");
+            if (devIsPs5 == hostIsPs5) {
+                fallback = d;
+                samePlatformCount++;
+            }
+        }
+        if (samePlatformCount == 1) return fallback;
+        if (devices.size() == 1 && !TextUtils.isEmpty(devices.get(0).duid)) return devices.get(0);
+        return null;
     }
 
     private void showRegisteredConsoleDetailsDialog(
@@ -950,7 +1066,21 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.remoteplay_details_title)
                 .setMessage(details)
-                .setPositiveButton(R.string.remoteplay_details_close, null)
+                .setPositiveButton(R.string.remoteplay_details_connect, (d, which) -> {
+                    if (TextUtils.isEmpty(address)) {
+                        postToast("Console IP address is missing.");
+                        return;
+                    }
+                    Intent streamIntent = RemotePlayStreamActivity.buildLocalIntent(
+                            this,
+                            nickname,
+                            saved.isPs5(),
+                            address,
+                            saved.psnDuid,
+                            saved.registKeyHex,
+                            saved.rpKeyBase64);
+                    startActivity(streamIntent);
+                })
                 .setNeutralButton(R.string.remoteplay_details_reregister, (d, which) ->
                         showRegisterConsoleDialog(host, saved))
                 .setNegativeButton(R.string.remoteplay_details_forget, (d, which) ->

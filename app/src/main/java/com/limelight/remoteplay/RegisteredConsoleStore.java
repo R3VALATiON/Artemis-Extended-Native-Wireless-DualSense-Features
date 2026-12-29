@@ -44,6 +44,7 @@ public class RegisteredConsoleStore {
         public final int rpKeyType;
         public final String psnAccountIdBase64;
         public final long registeredAtMs;
+        public final String psnDuid;
 
         public RegisteredConsole(@Nullable String id,
                                  @Nullable String nickname,
@@ -55,11 +56,27 @@ public class RegisteredConsoleStore {
                                  int rpKeyType,
                                  @Nullable String psnAccountIdBase64,
                                  long registeredAtMs) {
+            this(id, nickname, hostAddress, serverMac, target, registKeyHex, rpKeyBase64,
+                    rpKeyType, psnAccountIdBase64, registeredAtMs, null);
+        }
+
+        public RegisteredConsole(@Nullable String id,
+                                 @Nullable String nickname,
+                                 @Nullable String hostAddress,
+                                 @Nullable String serverMac,
+                                 int target,
+                                 @Nullable String registKeyHex,
+                                 @Nullable String rpKeyBase64,
+                                 int rpKeyType,
+                                 @Nullable String psnAccountIdBase64,
+                                 long registeredAtMs,
+                                 @Nullable String psnDuid) {
             String normMac = normalizeMac(serverMac);
             String normHost = normalizeHost(hostAddress);
+            String normDuid = normalizeDuid(psnDuid);
             String resolvedId = (id != null && !id.trim().isEmpty())
                     ? id.trim()
-                    : (!normMac.isEmpty() ? normMac : normHost);
+                    : (!normMac.isEmpty() ? normMac : (!normDuid.isEmpty() ? normDuid : normHost));
 
             this.id = resolvedId;
             this.nickname = nickname != null ? nickname.trim() : "";
@@ -71,6 +88,7 @@ public class RegisteredConsoleStore {
             this.rpKeyType = rpKeyType;
             this.psnAccountIdBase64 = psnAccountIdBase64 != null ? psnAccountIdBase64.trim() : "";
             this.registeredAtMs = registeredAtMs > 0 ? registeredAtMs : System.currentTimeMillis();
+            this.psnDuid = normDuid;
         }
 
         public boolean isPs5() {
@@ -89,6 +107,7 @@ public class RegisteredConsoleStore {
             obj.put("rpKeyType", rpKeyType);
             obj.put("psnAccountIdBase64", psnAccountIdBase64);
             obj.put("registeredAtMs", registeredAtMs);
+            obj.put("psnDuid", psnDuid);
             return obj;
         }
 
@@ -100,7 +119,8 @@ public class RegisteredConsoleStore {
             String id = obj.optString("id", "");
             String host = obj.optString("hostAddress", "");
             String mac = obj.optString("serverMac", "");
-            if (id.isEmpty() && host.isEmpty() && mac.isEmpty()) {
+            String duid = obj.optString("psnDuid", "");
+            if (id.isEmpty() && host.isEmpty() && mac.isEmpty() && duid.isEmpty()) {
                 return null;
             }
             return new RegisteredConsole(
@@ -113,7 +133,8 @@ public class RegisteredConsoleStore {
                     obj.optString("rpKeyBase64", ""),
                     obj.optInt("rpKeyType", 0),
                     obj.optString("psnAccountIdBase64", ""),
-                    obj.optLong("registeredAtMs", 0L)
+                    obj.optLong("registeredAtMs", 0L),
+                    duid
             );
         }
     }
@@ -146,21 +167,58 @@ public class RegisteredConsoleStore {
         String targetId = console.id;
         String targetMac = normalizeMac(console.serverMac);
         String targetHost = normalizeHost(console.hostAddress);
+        String targetDuid = normalizeDuid(console.psnDuid);
 
         List<RegisteredConsole> updated = new ArrayList<>(list.size() + 1);
         for (RegisteredConsole existing : list) {
             boolean sameId = !targetId.isEmpty() && targetId.equalsIgnoreCase(existing.id);
             boolean sameMac = !targetMac.isEmpty() && targetMac.equals(normalizeMac(existing.serverMac));
+            boolean sameDuid = !targetDuid.isEmpty() && targetDuid.equals(normalizeDuid(existing.psnDuid));
             boolean sameHostOnly = targetMac.isEmpty()
+                    && targetDuid.isEmpty()
                     && !targetHost.isEmpty()
                     && targetHost.equalsIgnoreCase(normalizeHost(existing.hostAddress));
-            if (sameId || sameMac || sameHostOnly) {
+            if (sameId || sameMac || sameDuid || sameHostOnly) {
                 continue;
             }
             updated.add(existing);
         }
         updated.add(console);
         persistInternal(updated);
+    }
+
+    @Nullable
+    public synchronized RegisteredConsole findByDuid(@Nullable String duid) {
+        String norm = normalizeDuid(duid);
+        if (norm.isEmpty()) {
+            return null;
+        }
+        for (RegisteredConsole console : loadInternal()) {
+            if (norm.equals(normalizeDuid(console.psnDuid))
+                    || norm.equals(normalizeDuid(console.id))) {
+                return console;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    public synchronized RegisteredConsole findByNickname(@Nullable String nickname) {
+        if (nickname == null || nickname.trim().isEmpty()) {
+            return null;
+        }
+        String norm = nickname.trim().toLowerCase(Locale.US);
+        for (RegisteredConsole console : loadInternal()) {
+            if (norm.equals(console.nickname.trim().toLowerCase(Locale.US))) {
+                return console;
+            }
+        }
+        return null;
+    }
+
+    public static String normalizeDuid(@Nullable String duid) {
+        if (duid == null) return "";
+        return duid.trim().replaceAll("[^0-9a-fA-F]", "").toLowerCase(Locale.US);
     }
 
     @Nullable
