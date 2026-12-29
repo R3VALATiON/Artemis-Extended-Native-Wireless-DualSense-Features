@@ -36,6 +36,7 @@ import androidx.annotation.MainThread
 import androidx.annotation.WorkerThread
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKeys
+import okhttp3.Credentials
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -137,7 +138,7 @@ object PsnTarget {
 /** Sony PS Remote Play / psxandroid OAuth2 client constants (from psn-api@2.18.1 bundle). */
 object PsnOAuth {
     const val CLIENT_ID = "09515159-7237-4370-9b40-3806e67c0891"
-    const val CLIENT_SECRET = "ucPjka5tnrBKqsP"
+    const val CLIENT_SECRET = "ucPjka5tntB2KqsP"
     const val REDIRECT_URI = "com.scee.psxandroid.scecompcall://redirect"
     const val SCOPE = "psn:mobile.v2.core psn:clientapp"
     const val AUTHORIZE_URL = "https://ca.account.sony.com/api/authz/v3/oauth/authorize"
@@ -301,11 +302,11 @@ class RemotePlayPsnProvider(
      */
     fun buildAuthorizeUrl(): String {
         val params = mutableListOf<String>()
+        params.add("access_type=offline")
         params.add("client_id=${PsnOAuth.CLIENT_ID}")
         params.add("redirect_uri=${encode(PsnOAuth.REDIRECT_URI)}")
         params.add("response_type=code")
         params.add("scope=${encode(PsnOAuth.SCOPE)}")
-        params.add("redirect=manual")
         return "${PsnOAuth.AUTHORIZE_URL}?${params.joinToString("&")}"
     }
 
@@ -341,28 +342,28 @@ class RemotePlayPsnProvider(
     // ------------------------------------------------------------------
 
     private fun exchangeNpssoForCode(npsso: String): String {
-        val url = "${PsnOAuth.AUTHORIZE_URL}?client_id=${PsnOAuth.CLIENT_ID}" +
+        val url = "${PsnOAuth.AUTHORIZE_URL}?access_type=offline" +
+            "&client_id=${PsnOAuth.CLIENT_ID}" +
             "&redirect_uri=${encode(PsnOAuth.REDIRECT_URI)}" +
             "&response_type=code" +
-            "&scope=${encode(PsnOAuth.SCOPE)}" +
-            "&redirect=manual"
+            "&scope=${encode(PsnOAuth.SCOPE)}"
+        val noRedirectClient = okHttp.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
         val request = Request.Builder()
             .url(url)
             .header("Cookie", "npsso=$npsso")
-            .header("User-Agent", "Artemis-RemotePlay")
+            .header("User-Agent", "remoteplay Windows")
             .build()
-        val response = okHttp.newCall(request).execute()
-        response.use {
-            if (!it.isSuccessful) {
-                throw IOException("NPSSO -> code exchange failed: HTTP ${it.code} ${it.message}")
-            }
-            // redirect=manual => we get the 302 ourselves; read the Location header.
-            val location = it.header("Location") ?: throw IOException("No Location header in authorize response")
+        val response = noRedirectClient.newCall(request).execute()
+        return response.use {
+            val location = it.header("Location")
+                ?: throw IOException("NPSSO -> code exchange failed: HTTP ${it.code} ${it.message} (no Location header)")
             val code = extractQueryParam(location, "code")
                 ?: throw IOException("No ?code= in authorize redirect Location: $location")
-            return@use code
+            code
         }
-        throw IOException("Unexpected end of NPSSO exchange")
     }
 
     private fun exchangeCodeForTokens(code: String): PsnTokens {
@@ -370,24 +371,22 @@ class RemotePlayPsnProvider(
             .add("grant_type", PsnOAuth.GRANT_AUTHORIZATION_CODE)
             .add("code", code)
             .add("redirect_uri", PsnOAuth.REDIRECT_URI)
-            .add("client_id", PsnOAuth.CLIENT_ID)
-            .add("client_secret", PsnOAuth.CLIENT_SECRET)
             .add("token_format", PsnOAuth.TOKEN_FORMAT_JWT)
             .build()
         val request = Request.Builder()
             .url(PsnOAuth.TOKEN_URL)
             .post(body)
-            .header("User-Agent", "Artemis-RemotePlay")
+            .header("Authorization", Credentials.basic(PsnOAuth.CLIENT_ID, PsnOAuth.CLIENT_SECRET))
+            .header("User-Agent", "remoteplay Windows")
             .build()
         val response = okHttp.newCall(request).execute()
-        response.use {
+        return response.use {
             if (!it.isSuccessful) {
                 throw IOException("code -> token exchange failed: HTTP ${it.code} ${it.message} ${it.body?.string() ?: ""}")
             }
             val json = it.body?.string() ?: throw IOException("Empty token response")
-            return@use parseTokenResponse(json)
+            parseTokenResponse(json)
         }
-        throw IOException("Unexpected end of token exchange")
     }
 
     private fun refreshAccessToken(refreshToken: String, listener: PsnAuthListener) {
@@ -396,14 +395,13 @@ class RemotePlayPsnProvider(
                 val body = FormBody.Builder()
                     .add("grant_type", PsnOAuth.GRANT_REFRESH_TOKEN)
                     .add("refresh_token", refreshToken)
-                    .add("client_id", PsnOAuth.CLIENT_ID)
-                    .add("client_secret", PsnOAuth.CLIENT_SECRET)
                     .add("token_format", PsnOAuth.TOKEN_FORMAT_JWT)
                     .build()
                 val request = Request.Builder()
                     .url(PsnOAuth.TOKEN_URL)
                     .post(body)
-                    .header("User-Agent", "Artemis-RemotePlay")
+                    .header("Authorization", Credentials.basic(PsnOAuth.CLIENT_ID, PsnOAuth.CLIENT_SECRET))
+                    .header("User-Agent", "remoteplay Windows")
                     .build()
                 val response = okHttp.newCall(request).execute()
                 response.use {

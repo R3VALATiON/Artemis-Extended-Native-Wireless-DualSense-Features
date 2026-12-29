@@ -69,7 +69,7 @@ public class PsnTokenProvider
     // NOTE: Sony strictly validates redirect_uri against this client_id — only
     // com.scee.psxandroid.scecompcall://redirect is accepted.
     public static final String CLIENT_ID = "09515159-7237-4370-9b40-3806e67c0891";
-    private static final String CLIENT_SECRET = "ucPjka5tnrBKqsP";
+    private static final String CLIENT_SECRET = "ucPjka5tntB2KqsP";
     public static final String REDIRECT_URI = "com.scee.psxandroid.scecompcall://redirect";
     public static final String SCOPE = "psn:mobile.v2.core psn:clientapp";
 
