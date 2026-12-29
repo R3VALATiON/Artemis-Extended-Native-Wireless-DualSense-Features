@@ -1,145 +1,83 @@
-# Artemis Android — Personal Development & Testing Fork
+# Artemis Android Extended — Wireless DualSense Fork
 
-> [!WARNING]
-> **UNOFFICIAL PERSONAL DEVELOPMENT / TESTING BUILD — R3VALATiON**
->
-> This is an independent experimental fork. Its builds are **not official releases of the original project or the Extended upstream project**, and no upstream endorsement is implied. Features may be incomplete or unverified. Please report issues introduced by this fork here, not as regressions in the main project.
+> **Unofficial experimental fork by R3VALATiON.** Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) and [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended). Builds are not official upstream releases and imply no upstream endorsement. Report fork-specific issues here.
 
-See [personal build descriptions and validation status](BUILD_NOTES.md) and the [notice included with build artifacts](BUILD_NOTICE.md).
+Artemis Android Extended is a game-streaming client for Android phones and tablets that connects to your PC (Apollo Extended, Apollo, or Sunshine) over your local network or internet. This fork focuses on bringing native PlayStation DualSense features—adaptive triggers, full-band HD haptics, lightbar/player LEDs, touchpad, gyro, and microphone controls—to wireless and wired controllers, including direct Android Bluetooth, DS5_Bridge/Pico USB adapters, and external USB Bluetooth HCI dongles.
 
-The personal implementation is maintained on [feature/native-dualsense-adaptive](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/feature/native-dualsense-adaptive). The upstream documentation below describes the upstream work; it does not certify the validation status of this personal fork.
+It also adds **Remote Play** (Chiaki-NG integration): a persistent "Remote Play" option on the home/computers screen that lets you stream from a PS5/PS4 over your local network (LAN) or over the internet via PlayStation Network (PSN), even when no PCs are discovered.
 
----
-
-## Upstream reference documentation
-
-# Artemis Android Extended
-
-This fork is based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) and adds native DualSense streaming, advanced controller features, input customization, microphone forwarding, and quality-of-life improvements.
+**Latest release (experimental pre-release):** [v30.0.0 — Churro](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v30.0.0) — browser PSN sign-in with passkeys, PSN console list, and PIN-less connect over PSN or Local IP. Assets: `arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64` debug APKs plus `SHA256SUMS.txt`. Tag `v30.0.0` → commit `4418def9`. Previous build: [v20.2.9](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v20.2.9). · Active branch: [`wp-n1-traffic`](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/wp-n1-traffic) · Build docs: [BUILD_NOTES.md](BUILD_NOTES.md) · [BUILD_NOTICE.md](BUILD_NOTICE.md)
 
 ---
 
-## 🎮 Native DualSense Streaming
+## Remote Play (home screen)
 
-Artemis Android Extended supports native end-to-end DualSense functionality through [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended).
+A persistent **Remote Play** grid item (flat white PS5 system icon) appears on the Artemis computers/home screen **always**, even when no PCs are discovered. Tapping it opens the Remote Play screen, which can switch between **Local (LAN) Remote Play** and **Remote Play (Internet / PSN)**.
 
-On **Android 12 and newer**, a DualSense can connect directly to the Android device over Bluetooth. No external Bluetooth adapter is required anymore.
+### PlayStation Network sign-in — in your browser, passkeys supported
 
-DualSense functionality is available through both wired and wireless connections:
+- **Browser is the default.** Sign-in opens Sony's page in your phone's browser (Chrome Custom Tabs), so **passkeys**, saved passwords and 2FA use Android's native UI. The in-app WebView is kept only as an explicit fallback — a WebView cannot use platform passkeys.
+- **Harvesting the sign-in key:** when Sony finishes, the browser lands on `remoteplay.dl.playstation.net/remoteplay/redirect?code=…`. Android cannot route that HTTPS URL back to Artemis automatically, so capture it with the **✓ action button in the Custom Tab toolbar**, with browser **Share → Artemis**, or by pasting the redirect URL into Artemis. Artemis exchanges the code for PSN tokens automatically.
+- Tokens live in **AndroidX EncryptedSharedPreferences** backed by the **Android Keystore** (AES-GCM); the PSN Account ID is derived from the token response, so you sign in once and never re-enter an 8-digit PIN.
+- A stable device identifier (`duid`) is generated once and sent with the OAuth request — Sony's PSN signaling WebSocket requires it (it answers `403` without it).
 
-- Adaptive triggers
-- Native HD haptics
-- Conventional rumble
-- Lightbar control
-- Player LED control
-- Multi-touch touchpad input
-- Gyroscope and motion input
-- Built-in controller-speaker audio
-- Automatic headset-jack detection
-- Stream-audio routing to a headset connected to the controller
-- Automatic return to the controller speaker after unplugging the headset
-- DualSense mute button support as a global client microphone mute switch
-- In-stream microphone mute and unmute status feedback
+### Linked consoles → tap → connect with the PSN token (no 8-digit code)
 
-The controller maintains its lighting, trigger, audio, haptic, rumble, touchpad, and motion state simultaneously while streaming.
+- Once signed in, **Linked PlayStation consoles (PSN)** lists every PS5/PS4 linked to the account with its Remote Play enabled status; **Refresh** re-queries PSN and re-scans the LAN.
+- **Tap a console** to choose how to connect:
+  - **Connect over PSN** — Sony's PSN signaling / holepunch flow wakes the console and registers Artemis automatically with the console through PlayStation Network, so no 8-digit pairing code is needed.
+  - **Connect over Local IP** — uses the console's LAN address (auto-discovered and matched to the PSN console, e.g. `192.168.2.242`) and the saved registration key.
+  - **Cancel**.
+- The registration Artemis receives through PSN is saved ("Registered (PSN key saved)"), so later Local IP connections start immediately without any pairing step.
 
-### Connection support
+### Streaming backend
 
-- **Android 12+ Bluetooth:** Connect the DualSense directly to the Android device without an external adapter.
-- **Wired USB:** Connect the controller directly through USB.
-- The optional USB Bluetooth HCI bridge remains part of Artemis for compatible external Bluetooth adapters and setups that require it.
-
-### Current limitation
-
-The DualSense built-in microphone is not currently available when the controller is connected directly through Android Bluetooth.
-
-DualSense microphone forwarding currently requires either:
-
-- A wired USB connection, or
-- The optional USB Bluetooth HCI bridge
-
-The DualSense mute button and in-stream microphone status feedback work in every connection mode. This limitation applies only to forwarding audio from the controller’s built-in microphone. Other native DualSense features remain available through the direct Android Bluetooth connection.
-
-## 🎙️ Microphone Forwarding
-
-Forward microphone audio from the Android client to the host as a Steam Streaming Microphone device.
-
-- Choose the Android device microphone or an available DualSense microphone as the source
-- Receive in-stream feedback when client microphone forwarding is enabled or disabled
-- Automatically use a headset microphone when supported by the active DualSense connection
-
-Microphone forwarding requires **Apollo Extended** on the host.
-
-The Android device microphone can be used with a directly connected wireless DualSense. The DualSense built-in microphone requires a wired USB connection or the optional USB Bluetooth HCI bridge.
-
-## 🎯 Gyro Aim
-
-Use controller gyro for aiming by blending it into **right-stick input**, or convert it directly into **mouse input** in KBM Mode.
-
-Gyro behavior, sensitivity, activation, and controls are fully customizable.
-
-## ⌨️ Controller KBM Mode
-
-Convert controller input directly into fully customizable **keyboard and mouse controls**, including:
-
-- Controller buttons
-- Analog sticks
-- Triggers
-- Paddles
-- Touchpad
-- Gyroscope
-
-Custom mappings can be saved, imported, and exported as presets.
-
-## 🕹️ Quick Menu
-
-A fullscreen Quick Menu designed for complete controller navigation.
-
-The menu layout and activation shortcut are customizable, and all controls can be used without touching the screen.
-
-## 🔎 Settings Search
-
-Quickly find and access settings without browsing through individual categories.
-
-## 🔊 Android or Windows Volume Control
-
-Choose whether the device volume buttons control **Android volume** or **Windows volume** while streaming.
-
-Windows volume control requires a corresponding [PowerToys Keyboard Manager](https://learn.microsoft.com/windows/powertoys/keyboard-manager) mapping.
+- Native **Chiaki-NG (`libchiaki`)** session: PSN/local connect, H.264/HEVC hardware decode to a `SurfaceView`, Opus audio decode, and an on-screen virtual controller (D-pad, sticks, face buttons, L1/R1/L2/R2, L3/R3, Share, PS, Options, touchpad).
+- Compatible down to **Android 5.0 (API 21)**, with TLS trust exported from the system CA store on Android 7–13, a multicast lock for UDP LAN discovery up to Android 13, and codec fallbacks where low-latency flags or HEVC are unavailable.
+- A latency pass over video, audio and input is included in v30.0.0.
 
 ---
 
-## 🖥️ Apollo Extended Host
+## DualSense Connection Modes
 
-[Apollo Extended](https://github.com/Taveszfito/Apollo-Extended) provides **Xbox 360, DualShock 4, and native DualSense host emulation** for Artemis Android Extended.
+Supports end-to-end DualSense features alongside [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended) (Xbox 360, DS4, and native DS5 host emulation). Standard Sunshine/Apollo hosts still work, but native DS5 emulation requires Apollo Extended.
 
-Together, Artemis Android Extended and Apollo Extended provide native end-to-end DualSense streaming while preserving:
+| Mode | Hardware needed | Haptics & Triggers | Built-in Mic | Status |
+|---|---|---|---|---|
+| **Direct Bluetooth** | None (Android 12+) | Classic HID reports (`0x31`/`0x32`/`0x36`/`0x39`), full-band haptics & Feedback/Weapon/Vibration triggers | No (use device mic) | Hardware-validated on Galaxy Tab S6 |
+| **DS5_Bridge / Wired USB** | USB cable or RPi/Pico adapter | Direct USB HID + vendor bulk full-band audio-haptics (3 kHz stereo envelope) & companion triggers | Yes (wired USB) | Owner-confirmed smooth haptics; trigger ACKs verified |
+| **Bluetooth HCI Bridge** | External USB BT dongle | Full HCI DualSense path, battery lightbar & low-battery blink | Yes | Supported (experimental) |
 
-- Adaptive triggers
-- Native HD haptics
-- Controller-speaker audio
-- Lightbar and player LEDs
-- Touchpad input
-- Gyroscope and motion input
-- Conventional rumble
-- Controller-specific microphone controls
+**Features across supported modes:** adaptive triggers, full-band/native HD haptics & classic rumble, RGB lightbar & player LEDs, multi-touch touchpad, gyro/motion, controller speaker/headset-jack routing with auto-fallback, and global mute-button gating with in-stream status feedback.
 
-Download the host installer from the [Apollo Extended releases](https://github.com/Taveszfito/Apollo-Extended/releases) page.
+## Settings, Controls & Streaming Features
 
-Standard Sunshine and Apollo hosts remain compatible, but native DualSense emulation and Extended controller selection require Apollo Extended.
+- **Bridge Settings UI:** grouped outlined panels with Android-native switches, compact `Effect`/`Apply to` dropdowns, live sticks/triggers/buttons readout, exclusive controller capture while tests are active, and automatic test reset on leaving settings.
+- **Microphone Forwarding:** streams the Android device mic or a confirmed unique DualSense USB mic to Apollo Extended as a Steam Streaming Microphone. Fresh streams start muted; hardware mute is additive and cannot clear software mute.
+- **Input & Convenience:** customizable gyro aim (right stick or KBM mouse), Controller KBM Mode with import/export presets, controller-navigable fullscreen Quick Menu, settings search, and selectable Android or Windows volume buttons (Windows requires [PowerToys Keyboard Manager](https://learn.microsoft.com/windows/powertoys/keyboard-manager)).
 
----
+## Key Quirks & Recommended Settings
 
-### Credits
+- **Low latency while keeping DS5 identity:** set `dualsense_audio_mode=off` and `native_feedback_traffic=off` if you see lag from the native audio/HD-haptics pipeline. Keep `native_dualsense_emulation=true`—turning it off causes a fallback from **DS5 → DS4** on Apollo.
+- **Direct Bluetooth setup:** grant **Nearby devices (`BLUETOOTH_CONNECT`)** permission; the hidden `HID_HOST` profile proxy must warm up on the main Looper thread (handled by `DirectDualSenseBt.warmUp()`). Classic HID haptics do **not** rely on Android A2DP/Bluetooth audio profiles.
+- **PSN Remote Play is experimental:** passkeys need a system browser with passkey support; finish the redirect with ✓ in the Custom Tab toolbar, Share → Artemis, or the paste field. The PS5 must have Remote Play enabled and be linked to the signed-in PSN account; PSN signaling can wake it from Rest Mode when network wake is enabled there. The PSN Internet route is preview quality — the Local IP route is the verified path in v30.0.0.
+- **DualSense audio bridge (v30.0.0):** the physical headset-jack poll now only changes routing in `auto` mode; explicit `usb_headset` / `usb_speaker` / `haptics_only` / `off` choices are no longer overridden. USB permission recovery, wired queue flush on stop, short haptics-only bursts and 32 ms state reports during Bluetooth audio are fixed in code and compiled; runtime confirmation with a controller attached is still pending.
+- **DS5_Bridge firmware quirks:** firmware `2.0.1` reports protocol `1.24`; advertising `1.25` fails.
+- **Privacy:** temporary tablet accelerometer/gyroscope diagnostic code (`TabletVibrationSensorMonitor`) has been completely removed from release builds.
 
-Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android).
+## Known WIP / Next Steps
 
-Thanks to **Idkiamaguy645** and the [CloudPad-Android-Dualsense-Wireless](https://github.com/TechAntohere/CloudPad-Android-Dualsense-Wireless) project for demonstrating the Android wireless HID approach used to enable full-featured DualSense operation without an external Bluetooth adapter.
+- Confirm the WP-A1 DualSense audio-bridge fixes on hardware (USB dongle, Direct Bluetooth, HCI), then run a clean no-trace A/B latency comparison with DS5 identity preserved.
+- Re-run and measure PSN Internet (holepunch) streaming on the v30.0.0 build; the on-device smoke test for this release covered sign-in state, console enumeration and Local IP streaming.
+- Tune full-band haptics jitter and confirm physical feel of companion Weapon/Vibration trigger modes.
+- Complete remaining player/route ownership (WP-P1), hardware mic route/marker validation (WP-M1), activity-level fake-clock policy tests (WP-N1), automatic `BLUETOOTH_CONNECT` prompt, and cross-platform parity validation (Windows V2 Qt, Linux, Steam Deck, OnePlus 12).
+- The default branch of this repository carries the front-page documentation; the Android source for the current release is on `wp-n1-traffic`.
 
-The Windows client is also available: [Moonlight Extended for Windows](https://github.com/Taveszfito/moonlight-extended).
+## Credits
 
-#### Third-party & icon attributions
-
-- **Chiaki-NG (Android)** — [SalamiTheMan/chiaki-ng-android-extended](https://github.com/SalamiTheMan/chiaki-ng-android-extended). License: AGPL-3.0.
-- **Remote Play menu icon** — Simple Icons "Playstation" icon, [simpleicons.org](https://simpleicons.org/). License: CC0-1.0 (Creative Commons Zero 1.0 Universal — public domain dedication). Attribution appreciated but not required; CC0 permits free recoloring and resizing. Copyright CC0 does not grant trademark rights — "PlayStation"/"PS5" and the console design are Sony trademarks; confirm trademark clearance before shipping.
-- **PSN/SIE registration** — Registration with Sony Interactive Entertainment / PlayStation Network is required for PSN use. This is a trademark/registration matter separate from the CC0 icon copyright; clear trademark use before shipping.
+- Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) and paired with [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended/releases) ([Windows client](https://github.com/Taveszfito/moonlight-extended)).
+- Android wireless HID reference: **Idkiamaguy645** / [CloudPad-Android-Dualsense-Wireless](https://github.com/TechAntohere/CloudPad-Android-Dualsense-Wireless).
+- Companion bulk protocol reference: [SundayMoments/DS5_Bridge](https://github.com/SundayMoments/DS5_Bridge).
+- **Remote Play:** adapted from [Chiaki-NG (Android)](https://github.com/SalamiTheMan/chiaki-ng-android-extended) — SalamiTheMan — License: AGPL-3.0-only (with OpenSSL exception).
+- **Remote Play menu icon:** Simple Icons "Playstation" icon — [simpleicons.org](https://simpleicons.org/) — License: CC0-1.0 (public domain). Attribution appreciated but not required. **Trademark caveat:** CC0 does not grant trademark rights; "PlayStation"/"PS5" and console design are Sony trademarks — confirm trademark clearance before shipping.
+- **PSN / SIE registration:** Sony Interactive Entertainment — PSN OAuth2 endpoints and registration flow. Sony trademarks apply; client credentials embedded in the official app are obfuscation only.
