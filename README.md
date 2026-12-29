@@ -6,16 +6,35 @@ Artemis Android Extended is a game-streaming client for Android phones and table
 
 It also adds **Remote Play** (Chiaki-NG integration): a persistent "Remote Play" option on the home/computers screen that lets you stream from a PS5/PS4 over your local network (LAN) or over the internet via PlayStation Network (PSN), even when no PCs are discovered.
 
-**Latest release:** [v20.2.9 — ARM64 APK, release notes & SHA-256](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v20.2.9) · Active branch: [`wp-n1-traffic`](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/wp-n1-traffic) · Build docs: [BUILD_NOTES.md](BUILD_NOTES.md) · [BUILD_NOTICE.md](BUILD_NOTICE.md)
+**Latest release (experimental pre-release):** [v30.0.0 — Churro](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v30.0.0) — browser PSN sign-in with passkeys, PSN console list, and PIN-less connect over PSN or Local IP. Assets: `arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64` debug APKs plus `SHA256SUMS.txt`. Tag `v30.0.0` → commit `4418def9`. Previous build: [v20.2.9](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/releases/tag/v20.2.9). · Active branch: [`wp-n1-traffic`](https://github.com/R3VALATiON/Artemis-Extended-Native-Wireless-DualSense-Features/tree/wp-n1-traffic) · Build docs: [BUILD_NOTES.md](BUILD_NOTES.md) · [BUILD_NOTICE.md](BUILD_NOTICE.md)
 
 ---
 
 ## Remote Play (home screen)
 
-A persistent **Remote Play** grid item (flat white PS5 system icon) appears on the Artemis computers/home screen **always**, even when no PCs are discovered. Tapping it offers:
+A persistent **Remote Play** grid item (flat white PS5 system icon) appears on the Artemis computers/home screen **always**, even when no PCs are discovered. Tapping it opens the Remote Play screen, which can switch between **Local (LAN) Remote Play** and **Remote Play (Internet / PSN)**.
 
-- **Local (LAN)** — discovers PS5 / PS4 Remote Play hosts via UDP probes (Chiaki-NG style, port 987) and Artemis mDNS, lists them, and launches a stream session reusing Artemis networking.
-- **Internet (PSN)** — sign in to PlayStation Network via the official PS Remote Play / psxandroid OAuth2 flow. Tokens are persisted in **AndroidX EncryptedSharedPreferences** backed by the **Android Keystore** (AES-GCM), so you log in once and do not re-enter the 8-digit PIN on every launch. PSN/holepunch registration establishes an internet session to your PS5.
+### PlayStation Network sign-in — in your browser, passkeys supported
+
+- **Browser is the default.** Sign-in opens Sony's page in your phone's browser (Chrome Custom Tabs), so **passkeys**, saved passwords and 2FA use Android's native UI. The in-app WebView is kept only as an explicit fallback — a WebView cannot use platform passkeys.
+- **Harvesting the sign-in key:** when Sony finishes, the browser lands on `remoteplay.dl.playstation.net/remoteplay/redirect?code=…`. Android cannot route that HTTPS URL back to Artemis automatically, so capture it with the **✓ action button in the Custom Tab toolbar**, with browser **Share → Artemis**, or by pasting the redirect URL into Artemis. Artemis exchanges the code for PSN tokens automatically.
+- Tokens live in **AndroidX EncryptedSharedPreferences** backed by the **Android Keystore** (AES-GCM); the PSN Account ID is derived from the token response, so you sign in once and never re-enter an 8-digit PIN.
+- A stable device identifier (`duid`) is generated once and sent with the OAuth request — Sony's PSN signaling WebSocket requires it (it answers `403` without it).
+
+### Linked consoles → tap → connect with the PSN token (no 8-digit code)
+
+- Once signed in, **Linked PlayStation consoles (PSN)** lists every PS5/PS4 linked to the account with its Remote Play enabled status; **Refresh** re-queries PSN and re-scans the LAN.
+- **Tap a console** to choose how to connect:
+  - **Connect over PSN** — Sony's PSN signaling / holepunch flow wakes the console and registers Artemis automatically with the console through PlayStation Network, so no 8-digit pairing code is needed.
+  - **Connect over Local IP** — uses the console's LAN address (auto-discovered and matched to the PSN console, e.g. `192.168.2.242`) and the saved registration key.
+  - **Cancel**.
+- The registration Artemis receives through PSN is saved ("Registered (PSN key saved)"), so later Local IP connections start immediately without any pairing step.
+
+### Streaming backend
+
+- Native **Chiaki-NG (`libchiaki`)** session: PSN/local connect, H.264/HEVC hardware decode to a `SurfaceView`, Opus audio decode, and an on-screen virtual controller (D-pad, sticks, face buttons, L1/R1/L2/R2, L3/R3, Share, PS, Options, touchpad).
+- Compatible down to **Android 5.0 (API 21)**, with TLS trust exported from the system CA store on Android 7–13, a multicast lock for UDP LAN discovery up to Android 13, and codec fallbacks where low-latency flags or HEVC are unavailable.
+- A latency pass over video, audio and input is included in v30.0.0.
 
 ---
 
@@ -41,16 +60,18 @@ Supports end-to-end DualSense features alongside [Apollo Extended](https://githu
 
 - **Low latency while keeping DS5 identity:** set `dualsense_audio_mode=off` and `native_feedback_traffic=off` if you see lag from the native audio/HD-haptics pipeline. Keep `native_dualsense_emulation=true`—turning it off causes a fallback from **DS5 → DS4** on Apollo.
 - **Direct Bluetooth setup:** grant **Nearby devices (`BLUETOOTH_CONNECT`)** permission; the hidden `HID_HOST` profile proxy must warm up on the main Looper thread (handled by `DirectDualSenseBt.warmUp()`). Classic HID haptics do **not** rely on Android A2DP/Bluetooth audio profiles.
-- **PSN Internet Remote Play:** native registration/session wiring (chiaki-ng regist.c/holepunch.c/rudp.c into Artemis NDK) is the remaining native-side integration step; the PSN auth portion runs, and native calls fail gracefully until wired.
+- **PSN Remote Play is experimental:** passkeys need a system browser with passkey support; finish the redirect with ✓ in the Custom Tab toolbar, Share → Artemis, or the paste field. The PS5 must have Remote Play enabled and be linked to the signed-in PSN account; PSN signaling can wake it from Rest Mode when network wake is enabled there. The PSN Internet route is preview quality — the Local IP route is the verified path in v30.0.0.
+- **DualSense audio bridge (v30.0.0):** the physical headset-jack poll now only changes routing in `auto` mode; explicit `usb_headset` / `usb_speaker` / `haptics_only` / `off` choices are no longer overridden. USB permission recovery, wired queue flush on stop, short haptics-only bursts and 32 ms state reports during Bluetooth audio are fixed in code and compiled; runtime confirmation with a controller attached is still pending.
 - **DS5_Bridge firmware quirks:** firmware `2.0.1` reports protocol `1.24`; advertising `1.25` fails.
 - **Privacy:** temporary tablet accelerometer/gyroscope diagnostic code (`TabletVibrationSensorMonitor`) has been completely removed from release builds.
 
 ## Known WIP / Next Steps
 
-- Tune full-band haptics crackling/jitter (3.7–8.5 ms worst-case scheduler lateness) and confirm physical feel of companion Weapon/Vibration trigger modes.
-- Finish clean no-trace A/B latency verification with DS5 identity preserved.
-- Complete remaining player/route ownership (WP-P1), hardware mic route/marker validation (WP-M1), fake-clock policy tests (WP-N1), automatic `BLUETOOTH_CONNECT` prompt, and cross-platform parity validation (Windows V2 Qt, Linux, Steam Deck, OnePlus 12).
-- Wire chiaki-ng regist.c / holepunch.c / rudp.c into Artemis NDK (`app/src/main/jni/CMakeLists.txt`) so Internet Remote Play registration/session calls work natively.
+- Confirm the WP-A1 DualSense audio-bridge fixes on hardware (USB dongle, Direct Bluetooth, HCI), then run a clean no-trace A/B latency comparison with DS5 identity preserved.
+- Re-run and measure PSN Internet (holepunch) streaming on the v30.0.0 build; the on-device smoke test for this release covered sign-in state, console enumeration and Local IP streaming.
+- Tune full-band haptics jitter and confirm physical feel of companion Weapon/Vibration trigger modes.
+- Complete remaining player/route ownership (WP-P1), hardware mic route/marker validation (WP-M1), activity-level fake-clock policy tests (WP-N1), automatic `BLUETOOTH_CONNECT` prompt, and cross-platform parity validation (Windows V2 Qt, Linux, Steam Deck, OnePlus 12).
+- The default branch of this repository carries the front-page documentation; the Android source for the current release is on `wp-n1-traffic`.
 
 ## Credits
 
