@@ -422,8 +422,9 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         AdapterContextMenuInfo info = (AdapterContextMenuInfo) menuInfo;
         ComputerObject computer = (ComputerObject) pcGridAdapter.getItem(info.position);
 
-        // Remote Play entry has no PC details - skip context menu.
-        if (computer.remotePlay) {
+        // Remote Play entry has no PC details - skip context menu and resume polling.
+        if (computer == null || computer.remotePlay || computer.details == null) {
+            startComputerUpdates();
             return;
         }
 
@@ -769,6 +770,9 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     public boolean onContextItemSelected(MenuItem item) {
         AdapterContextMenuInfo info = (AdapterContextMenuInfo) item.getMenuInfo();
         final ComputerObject computer = (ComputerObject) pcGridAdapter.getItem(info.position);
+        if (computer == null || computer.remotePlay || computer.details == null) {
+            return super.onContextItemSelected(item);
+        }
         switch (item.getItemId()) {
             case PAIR_ID:
                 doPair(computer.details, null, null);
@@ -874,6 +878,9 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         for (int i = 0; i < pcGridAdapter.getCount(); i++) {
             ComputerObject computer = (ComputerObject) pcGridAdapter.getItem(i);
 
+            if (computer == null || computer.remotePlay || computer.details == null) {
+                continue;
+            }
             if (details.equals(computer.details)) {
                 // Disable or delete shortcuts referencing this PC
                 shortcutHelper.disableComputerShortcut(details,
@@ -893,10 +900,18 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     }
 
     private void updateComputer(ComputerDetails details) {
+        if (details == null || details.uuid == null) {
+            return;
+        }
         ComputerObject existingEntry = null;
 
         for (int i = 0; i < pcGridAdapter.getCount(); i++) {
             ComputerObject computer = (ComputerObject) pcGridAdapter.getItem(i);
+
+            // Skip persistent Remote Play entries which have no ComputerDetails
+            if (computer == null || computer.remotePlay || computer.details == null) {
+                continue;
+            }
 
             // Check if this is the same computer
             if (details.uuid.equals(computer.details.uuid)) {
