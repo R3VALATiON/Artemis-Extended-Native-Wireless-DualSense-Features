@@ -1,79 +1,284 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Remote Play over LAN host list. Follows Artemis home-screen styling: #1A1A1A dark background. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Google Pixel Material 3 Expressive dark layout for Remote Play (LAN). -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/remoteplay_local_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#1A1A1A"
-    android:orientation="vertical">
+    android:background="?attr/colorSurface"
+    android:clipToPadding="false"
+    android:fillViewport="true">
 
-    <TextView
-        android:id="@+id/remoteplay_local_title"
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_margin="16dp"
-        android:text="@string/remoteplay_local"
-        android:textAppearance="?android:attr/textAppearanceLarge"
-        android:textColor="#FFFFFFFF"
-        android:textStyle="bold" />
+        android:layout_height="wrap_content">
 
-    <TextView
-        android:id="@+id/remoteplay_local_subtitle"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="16dp"
-        android:text="@string/remoteplay_local_subtitle"
-        android:textColor="#FFADB8C5"
-        android:textSize="14sp" />
-
-    <!-- Manual host entry backup (used when LAN discovery finds nothing) -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="16dp"
-        android:orientation="horizontal">
-
-        <EditText
-            android:id="@+id/manual_host_edit"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:id="@+id/remoteplay_local_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:hint="@string/remoteplay_manual_ip_hint"
-            android:inputType="text"
-            android:maxLines="1"
-            android:textColor="#FFFFFFFF"
-            android:textColorHint="#FFADB8C5" />
+            android:layout_gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="18dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="28dp">
 
-        <Button
-            android:id="@+id/connect_manual_host"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Connect" />
-    </LinearLayout>
+            <!-- Expressive top bar: circular tonal back button + headline + scanning badge -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-    <ListView
-        android:id="@+id/hosts_list"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:divider="#FF27313C"
-        android:dividerHeight="1dp"
-        android:fadingEdge="none"
-        android:listSelector="@android:color/holo_blue_light"
-        android:scrollbarStyle="outsideInset" />
+                <ImageButton
+                    android:id="@+id/remoteplay_local_back"
+                    android:layout_width="@dimen/m3_touch_target_min"
+                    android:layout_height="@dimen/m3_touch_target_min"
+                    android:layout_marginEnd="12dp"
+                    android:background="@drawable/bg_m3_icon_button"
+                    android:contentDescription="Navigate up"
+                    android:focusable="true"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_arrow_back"
+                    app:tint="?attr/colorOnSurface" />
 
-    <TextView
-        android:id="@+id/empty_view"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:gravity="center"
-        android:padding="24dp"
-        android:text="@string/remoteplay_no_hosts_found"
-        android:textColor="#FFADB8C5"
-        android:textSize="16sp"
-        android:visibility="gone" />
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
 
-</LinearLayout>
+                    <TextView
+                        android:id="@+id/remoteplay_local_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Remote Play (LAN)"
+                        android:textAppearance="@style/TextAppearance.Artemis.HeadlineSmall"
+                        android:textColor="?attr/colorOnSurface" />
+
+                    <TextView
+                        android:id="@+id/remoteplay_local_subtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/remoteplay_local_subtitle"
+                        android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/remoteplay_scan_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_m3_pill_badge"
+                    android:gravity="center"
+                    android:paddingStart="12dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="6dp"
+                    android:text="Scanning"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- PSN Account Status Pill / Banner -->
+            <LinearLayout
+                android:id="@+id/remoteplay_psn_banner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/bg_m3_card_tonal"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="16dp"
+                android:paddingTop="12dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="12dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:paddingEnd="12dp">
+
+                    <TextView
+                        android:id="@+id/remoteplay_psn_status_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="PlayStation Network"
+                        android:textAppearance="@style/TextAppearance.Artemis.TitleMedium"
+                        android:textColor="?attr/colorOnSurface" />
+
+                    <TextView
+                        android:id="@+id/remoteplay_psn_status_subtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Not signed in yet"
+                        android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/remoteplay_psn_signin_btn"
+                    style="@style/Widget.Artemis.Button.Tonal"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minHeight="@dimen/m3_touch_target_min"
+                    android:text="@string/internet_remote_play_sign_in_psn" />
+            </LinearLayout>
+
+            <!-- Discovered Consoles Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/bg_m3_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:paddingEnd="12dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Discovered consoles"
+                            android:textAppearance="@style/TextAppearance.Artemis.SectionHeader" />
+
+                        <TextView
+                            android:id="@+id/remoteplay_discovery_status"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Looking for PS5 and PS4 consoles on your Wi-Fi network"
+                            android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/rescan_hosts_button"
+                        style="@style/Widget.Artemis.Button.Tonal"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="@dimen/m3_touch_target_min"
+                        android:text="Rescan" />
+                </LinearLayout>
+
+                <ProgressBar
+                    android:id="@+id/remoteplay_scan_progress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="4dp"
+                    android:layout_marginBottom="12dp"
+                    android:indeterminate="true"
+                    android:indeterminateTint="?attr/colorPrimary" />
+
+                <ListView
+                    android:id="@+id/hosts_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="220dp"
+                    android:cacheColorHint="@android:color/transparent"
+                    android:clipToPadding="false"
+                    android:divider="@android:color/transparent"
+                    android:dividerHeight="8dp"
+                    android:fadingEdge="none"
+                    android:listSelector="@android:color/transparent"
+                    android:nestedScrollingEnabled="true"
+                    android:scrollbarStyle="outsideOverlay" />
+
+                <TextView
+                    android:id="@+id/empty_view"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:minHeight="120dp"
+                    android:paddingStart="16dp"
+                    android:paddingTop="20dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="20dp"
+                    android:text="@string/remoteplay_no_hosts_found"
+                    android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- Manual Console Address Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_m3_card_tonal"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Manual console address"
+                    android:textAppearance="@style/TextAppearance.Artemis.SectionHeader" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="12dp"
+                    android:text="If your console does not appear automatically, enter its local IP address or hostname."
+                    android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <EditText
+                        android:id="@+id/manual_host_edit"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_m3_input_field"
+                        android:hint="@string/remoteplay_manual_ip_hint"
+                        android:imeOptions="actionGo"
+                        android:inputType="textNoSuggestions"
+                        android:maxLines="1"
+                        android:minHeight="@dimen/m3_touch_target_min"
+                        android:paddingStart="16dp"
+                        android:paddingTop="12dp"
+                        android:paddingEnd="16dp"
+                        android:paddingBottom="12dp"
+                        android:textColor="?attr/colorOnSurface"
+                        android:textColorHint="?attr/colorOnSurfaceVariant"
+                        android:textSize="15sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/connect_manual_host"
+                        style="@style/Widget.Artemis.Button.Primary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="@dimen/m3_touch_target_min"
+                        android:text="@string/internet_remote_play_connect" />
+                </LinearLayout>
+            </LinearLayout>
+
+        </LinearLayout>
+    </FrameLayout>
+</ScrollView>

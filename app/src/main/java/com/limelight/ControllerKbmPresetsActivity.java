@@ -2,9 +2,10 @@ package com.limelight;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Color;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageButton;
@@ -12,9 +13,15 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.widget.ImageViewCompat;
+import androidx.core.widget.TextViewCompat;
 
+import com.google.android.material.color.MaterialColors;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.limelight.binding.input.ControllerKbmMapper;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.utils.UiHelper;
@@ -43,6 +50,29 @@ public class ControllerKbmPresetsActivity extends AppCompatActivity {
         setTitle(R.string.controller_kbm_presets_title);
         setContentView(R.layout.activity_controller_kbm_presets);
 
+        View backButton = findViewById(R.id.controllerKbmPresetsBack);
+        if (backButton != null) {
+            backButton.setOnClickListener(view -> finish());
+        }
+        View header = findViewById(R.id.controllerKbmPresetsHeader);
+        if (header != null) {
+            final int baseStart = header.getPaddingStart();
+            final int baseTop = header.getPaddingTop();
+            final int baseEnd = header.getPaddingEnd();
+            final int baseBottom = header.getPaddingBottom();
+            ViewCompat.setOnApplyWindowInsetsListener(header, (v, windowInsets) -> {
+                Insets bars = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                v.setPaddingRelative(
+                        baseStart + bars.left,
+                        baseTop + bars.top,
+                        baseEnd + bars.right,
+                        baseBottom);
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(header);
+        }
+
         mapper = new ControllerKbmMapper(this, null,
                 PreferenceConfiguration.readPreferences(this));
         if (savedInstanceState != null) {
@@ -70,40 +100,71 @@ public class ControllerKbmPresetsActivity extends AppCompatActivity {
     }
 
     private View createPresetRow(ControllerKbmMapper.Preset preset) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(8), dp(4), dp(8));
+        int onSurface = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOnSurface, 0xFFE3E8F1);
+        int errorColor = MaterialColors.getColor(
+                this, androidx.appcompat.R.attr.colorError, 0xFFFFB4AB);
 
-        TextView name = new TextView(this);
-        name.setText(preset.getDisplayName());
-        name.setTextColor(Color.WHITE);
-        name.setTextSize(17);
-        name.setSingleLine(true);
-        name.setOnClickListener(view -> {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(72));
+        row.setPadding(dp(16), dp(12), dp(12), dp(12));
+        row.setBackgroundResource(R.drawable.bg_m3_card);
+        row.setFocusable(true);
+        row.setClickable(true);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.setMargins(0, dp(4), 0, dp(8));
+        row.setLayoutParams(rowParams);
+
+        View.OnClickListener loadAction = view -> {
             mapper.loadPreset(preset);
             Toast.makeText(this, getString(
                             R.string.controller_kbm_presets_loaded,
                             preset.getDisplayName()),
                     Toast.LENGTH_SHORT).show();
-        });
+        };
+        row.setOnClickListener(loadAction);
+
+        TextView name = new TextView(this);
+        name.setText(preset.getDisplayName());
+        TextViewCompat.setTextAppearance(name, R.style.TextAppearance_Artemis_TitleMedium);
+        name.setTextColor(onSurface);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setOnClickListener(loadAction);
         row.addView(name, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         ImageButton export = new ImageButton(this);
-        export.setImageResource(android.R.drawable.ic_menu_share);
-        export.setBackgroundColor(Color.TRANSPARENT);
+        export.setImageResource(R.drawable.ic_qm_share);
+        export.setBackgroundResource(R.drawable.bg_m3_icon_button);
+        export.setPadding(dp(12), dp(12), dp(12), dp(12));
+        export.setScaleType(ImageButton.ScaleType.CENTER_INSIDE);
+        ImageViewCompat.setImageTintList(export, ColorStateList.valueOf(onSurface));
         export.setContentDescription(getString(R.string.controller_kbm_presets_export_named,
                 preset.getDisplayName()));
+        export.setFocusable(true);
         export.setOnClickListener(view -> exportPreset(preset));
-        row.addView(export, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(dp(48), dp(48));
+        exportParams.setMarginStart(dp(8));
+        row.addView(export, exportParams);
 
         ImageButton delete = new ImageButton(this);
-        delete.setImageResource(android.R.drawable.ic_menu_delete);
-        delete.setBackgroundColor(Color.TRANSPARENT);
+        delete.setImageResource(R.drawable.ic_delete);
+        delete.setBackgroundResource(R.drawable.bg_m3_icon_button);
+        delete.setPadding(dp(12), dp(12), dp(12), dp(12));
+        delete.setScaleType(ImageButton.ScaleType.CENTER_INSIDE);
+        ImageViewCompat.setImageTintList(delete, ColorStateList.valueOf(errorColor));
         delete.setContentDescription(getString(R.string.controller_kbm_presets_delete_named,
                 preset.getDisplayName()));
+        delete.setFocusable(true);
         delete.setOnClickListener(view -> confirmDeletePreset(preset));
-        row.addView(delete, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(dp(48), dp(48));
+        deleteParams.setMarginStart(dp(8));
+        row.addView(delete, deleteParams);
         return row;
     }
 
@@ -143,7 +204,7 @@ public class ControllerKbmPresetsActivity extends AppCompatActivity {
     }
 
     private void confirmDeletePreset(ControllerKbmMapper.Preset preset) {
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.controller_kbm_presets_delete)
                 .setMessage(getString(R.string.controller_kbm_presets_delete_confirm,
                         preset.getDisplayName()))

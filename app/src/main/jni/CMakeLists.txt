@@ -103,3 +103,17 @@ if(PRODUCT_FLAVOR STREQUAL "root")
         SUFFIX ".so"
     )
 endif()
+
+# ------------------------------------------------------------------
+# Chiaki-NG native library stub (Remote Play / PSN holepunch integration)
+# Provides safe JNI entry points for RemotePlayInternetActivity while
+# full chiaki-ng native streaming/holepunch integration is wired in.
+# ------------------------------------------------------------------
+add_library(chiaki-jni SHARED
+    chiaki_jni_wrapper.c
+)
+
+target_link_libraries(chiaki-jni
+    log
+    android
+)

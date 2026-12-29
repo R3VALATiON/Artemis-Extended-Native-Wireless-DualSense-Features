@@ -31,9 +31,16 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.widget.ImageViewCompat;
+import androidx.core.widget.TextViewCompat;
 
 import com.example.usbbtonandroid.DualSenseInput;
 import com.example.usbbtonandroid.hci.HciUsbController;
+import com.google.android.material.color.MaterialColors;
 import com.limelight.dualsense.DualSenseBridge;
 import com.limelight.dualsense.DualSenseBridgeCompanion;
 import com.limelight.dualsense.DualSenseAudioBridge;
@@ -54,14 +61,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Bluetooth-settings style UI for the process-wide experimental HCI bridge. */
 public class DualSenseBridgeActivity extends AppCompatActivity {
-    private static final int BG = 0xFF0F141A;
-    private static final int CARD = 0xFF1B222B;
-    private static final int CARD_BORDER = 0xFF35404C;
-    private static final int PRIMARY = 0xFF4D9DFF;
-    private static final int TEXT_SECONDARY = 0xFFADB8C5;
-    private static final int CONNECTED = 0xFF62D995;
-    private static final int GROUP_BG = 0xFF141B23;
-    private static final int GROUP_BORDER = 0xFF465666;
+    private int colorSurface;
+    private int colorCard;
+    private int colorCardBorder;
+    private int colorPrimary;
+    private int colorOnPrimary;
+    private int colorTonalButton;
+    private int colorOnTonalButton;
+    private int colorIconButton;
+    private int colorOnSurface;
+    private int colorTextSecondary;
+    private int colorConnected;
+    private int colorGroupBg;
+    private int colorGroupBorder;
+    private int colorPillBg;
+    private int colorPillFg;
+    private int colorRipple;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private LinearLayout deviceContainer;
@@ -136,11 +151,46 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         UiHelper.setLocale(this);
+        resolveThemeColors();
         setTitle(R.string.dualsense_bridge_title);
         setContentView(buildContent());
         DualSenseBridge.initialize(this);
         DualSenseBridge.addStateListener(stateListener);
         refresh();
+    }
+
+    private void resolveThemeColors() {
+        colorSurface = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorSurface, 0xFF101318);
+        colorCard = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorSurfaceContainer, 0xFF1C212A);
+        colorCardBorder = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOutlineVariant, 0xFF363E4D);
+        colorPrimary = MaterialColors.getColor(
+                this, androidx.appcompat.R.attr.colorPrimary, 0xFFA8C7FA);
+        colorOnPrimary = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOnPrimary, 0xFF062E6F);
+        colorTonalButton = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorSecondaryContainer, 0xFF1E3A52);
+        colorOnTonalButton = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOnSecondaryContainer, 0xFFD9F1FF);
+        colorIconButton = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorSurfaceContainerHigh, 0xFF262C37);
+        colorOnSurface = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOnSurface, 0xFFE3E8F1);
+        colorTextSecondary = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB8C1D1);
+        colorConnected = ContextCompat.getColor(this, R.color.m3_success);
+        colorGroupBg = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorSurfaceContainerLow, 0xFF171B22);
+        colorGroupBorder = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOutlineVariant, 0xFF363E4D);
+        colorPillBg = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorPrimaryContainer, 0xFF1B3B73);
+        colorPillFg = MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOnPrimaryContainer, 0xFFD3E3FD);
+        colorRipple = MaterialColors.getColor(
+                this, androidx.appcompat.R.attr.colorControlHighlight, 0x26A8C7FA);
     }
 
     @Override
@@ -159,18 +209,36 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private View buildContent() {
         pageScroll = new ScrollView(this);
         pageScroll.setFillViewport(true);
+        pageScroll.setBackgroundColor(colorSurface);
         LinearLayout root = vertical();
-        root.setPadding(dp(20), dp(18), dp(20), dp(32));
-        root.setBackgroundColor(BG);
+        final int padH = dp(18);
+        final int padTop = dp(16);
+        final int padBottom = dp(32);
+        root.setPadding(padH, padTop, padH, padBottom);
+        root.setBackgroundColor(colorSurface);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(padH + bars.left, padTop + bars.top, padH + bars.right, padBottom + bars.bottom);
+            return windowInsets;
+        });
         pageScroll.addView(root);
+        ViewCompat.requestApplyInsets(root);
 
         LinearLayout header = horizontal();
         header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageButton back = iconButton(R.drawable.ic_arrow_back,
+                getString(android.R.string.cancel), v -> finish());
+        LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(dp(48), dp(48));
+        backParams.setMargins(0, 0, dp(10), 0);
+        back.setLayoutParams(backParams);
+        header.addView(back);
         LinearLayout heading = vertical();
-        TextView title = text(getString(R.string.dualsense_bridge_title), 25, Color.WHITE);
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView title = text(getString(R.string.dualsense_bridge_title), 24, colorOnSurface);
+        TextViewCompat.setTextAppearance(title, R.style.TextAppearance_Artemis_HeadlineSmall);
+        title.setTextColor(colorOnSurface);
         heading.addView(title);
-        heading.addView(text(getString(R.string.dualsense_bridge_subtitle), 13, TEXT_SECONDARY));
+        heading.addView(text(getString(R.string.dualsense_bridge_subtitle), 13, colorTextSecondary));
         header.addView(heading, weighted());
         header.addView(iconButton(android.R.drawable.ic_menu_manage,
                 getString(R.string.dualsense_bridge_tools), v -> togglePanel(toolsPanel)));
@@ -195,13 +263,13 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout wiredStateRow = horizontal();
         wiredStateRow.setGravity(Gravity.CENTER_VERTICAL);
         wiredStateRow.setPadding(0, dp(8), 0, dp(2));
-        TextView wiredControllerIcon = text("🎮", 30, Color.WHITE);
+        TextView wiredControllerIcon = text("🎮", 30, colorOnSurface);
         wiredControllerIcon.setGravity(Gravity.CENTER);
         wiredStateRow.addView(wiredControllerIcon, new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout wiredStateTexts = vertical();
-        wiredStatusTitle = text("No wired DualSense connected", 18, Color.WHITE);
+        wiredStatusTitle = text("No wired DualSense connected", 18, colorOnSurface);
         wiredStatusTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        usbBridgeStatus = text("", 13, TEXT_SECONDARY);
+        usbBridgeStatus = text("", 13, colorTextSecondary);
         usbBridgeStatus.setPadding(0, dp(3), 0, 0);
         wiredStateTexts.addView(wiredStatusTitle);
         wiredStateTexts.addView(usbBridgeStatus);
@@ -212,22 +280,22 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         usbBridge.addView(wiredStateRow);
         TextView usbBridgeHint = text(
                 "Connect by USB, or use a DS5 Bridge adapter. No Bluetooth adapter is needed.",
-                12, TEXT_SECONDARY);
+                12, colorTextSecondary);
         usbBridgeHint.setPadding(0, dp(2), 0, dp(4));
         usbBridge.addView(usbBridgeHint);
         LinearLayout usbBody = contentColumn();
         usbBridge.addView(usbBody);
         LinearLayout usbBridgeActions = horizontal();
         usbBridgeActions.addView(actionButton("Refresh", false, view -> refresh()), weightedWithMargin());
-        usbBridgePermissionButton = actionButton("Request USB access", false, view -> {
+        usbBridgePermissionButton = actionButton("USB access", false, view -> {
             DualSenseWiredOutput.requestUsbPermissionIfNeeded();
             mainHandler.postDelayed(this::refresh, 500);
         });
         usbBridgeActions.addView(usbBridgePermissionButton, weightedWithMargin());
-        usbBridgeRumbleButton = actionButton("Test wired rumble", false,
-                view -> testWiredRumble());
-        usbBridgeActions.addView(usbBridgeRumbleButton, weightedWithMargin());
         usbBody.addView(usbBridgeActions);
+        usbBridgeRumbleButton = actionButton("Test wired rumble", true,
+                view -> testWiredRumble());
+        usbBody.addView(usbBridgeRumbleButton, match(dp(4)));
         LinearLayout wiredMotorTests = horizontal();
         wiredMotorTests.addView(actionButton("Left motor only", false,
                 view -> testWiredMotor(true)), weightedWithMargin());
@@ -235,17 +303,17 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 view -> testWiredMotor(false)), weightedWithMargin());
         usbBody.addView(wiredMotorTests, match(dp(2)));
         LinearLayout wiredHapticsGroup = outlinedGroup();
-        TextView companionHapticsTitle = text("Full-band haptics", 15, Color.WHITE);
+        TextView companionHapticsTitle = text("Full-band haptics", 15, colorOnSurface);
         companionHapticsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         companionHapticsTitle.setPadding(0, 0, 0, dp(4));
         wiredHapticsGroup.addView(companionHapticsTitle);
-        companionFrequencyLabel = text("Frequency: 180 Hz", 13, Color.WHITE);
+        companionFrequencyLabel = text("Frequency: 180 Hz", 13, colorOnSurface);
         wiredHapticsGroup.addView(companionFrequencyLabel);
         companionFrequencyBar = slider(360, 140, progress ->
                 companionFrequencyLabel.setText("Frequency: " + (progress + 40) + " Hz"));
         wiredHapticsGroup.addView(companionFrequencyBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        companionAmplitudeLabel = text("Amplitude: 85%", 13, Color.WHITE);
+        companionAmplitudeLabel = text("Amplitude: 85%", 13, colorOnSurface);
         companionAmplitudeLabel.setPadding(0, dp(4), 0, 0);
         wiredHapticsGroup.addView(companionAmplitudeLabel);
         companionAmplitudeBar = slider(95, 80, progress ->
@@ -289,7 +357,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                             "Input test active: move sticks/triggers and press controller buttons." :
                             "Controller input test is off.");
                 });
-        wiredInputStatus = text("Controller input test is off.", 13, TEXT_SECONDARY);
+        wiredInputStatus = text("Controller input test is off.", 13, colorTextSecondary);
         wiredInputStatus.setPadding(0, dp(4), 0, 0);
         wiredInputGroup.addView(wiredInputStatus);
         usbBody.addView(wiredInputGroup, match(dp(6)));
@@ -299,7 +367,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         wiredDiagnosticsPanel.setVisibility(View.GONE);
         wiredDiagnosticsPanel.addView(panelHeader("Wired USB connection diagnostics",
                 "Android USB state, HID transport counters and recent events", wiredDiagnosticsPanel));
-        wiredDiagnosticsView = text("", 11, TEXT_SECONDARY);
+        wiredDiagnosticsView = text("", 11, colorTextSecondary);
         wiredDiagnosticsView.setTypeface(Typeface.MONOSPACE);
         wiredDiagnosticsView.setTextIsSelectable(true);
         wiredDiagnosticsView.setPadding(0, dp(8), 0, dp(8));
@@ -318,26 +386,26 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout directBtStateRow = horizontal();
         directBtStateRow.setGravity(Gravity.CENTER_VERTICAL);
         directBtStateRow.setPadding(0, dp(8), 0, dp(2));
-        TextView directBtIcon = text("🎮", 30, Color.WHITE);
+        TextView directBtIcon = text("🎮", 30, colorOnSurface);
         directBtIcon.setGravity(Gravity.CENTER);
         directBtStateRow.addView(directBtIcon, new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout directBtTexts = vertical();
-        directBtStatusTitle = text("No direct Bluetooth DualSense connected", 18, Color.WHITE);
+        directBtStatusTitle = text("No direct Bluetooth DualSense connected", 18, colorOnSurface);
         directBtStatusTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        directBtStatusDetails = text("", 13, TEXT_SECONDARY);
+        directBtStatusDetails = text("", 13, colorTextSecondary);
         directBtStatusDetails.setPadding(0, dp(3), 0, 0);
         directBtTexts.addView(directBtStatusTitle);
         directBtTexts.addView(directBtStatusDetails);
         directBtStateRow.addView(directBtTexts, weighted());
         directBt.addView(directBtStateRow);
         TextView directBtHint = text("Pair the controller with Android Bluetooth. No Pico or USB adapter is needed.",
-                12, TEXT_SECONDARY);
+                12, colorTextSecondary);
         directBtHint.setPadding(0, dp(2), 0, dp(4));
         directBt.addView(directBtHint);
         LinearLayout directBtBody = contentColumn();
         directBt.addView(directBtBody);
         LinearLayout directHapticsGroup = outlinedGroup();
-        TextView directHapticsTitle = text("Full-band haptics", 15, Color.WHITE);
+        TextView directHapticsTitle = text("Full-band haptics", 15, colorOnSurface);
         directHapticsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         directHapticsTitle.setPadding(0, 0, 0, dp(2));
         directHapticsGroup.addView(directHapticsTitle);
@@ -370,7 +438,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         directTriggerGroup.addView(directTriggerDependents);
         setDependentGroupEnabled(directTriggerDependents, false);
         directBtBody.addView(directTriggerGroup, match(dp(6)));
-        directBtResult = text("Direct Bluetooth test path idle.", 13, TEXT_SECONDARY);
+        directBtResult = text("Direct Bluetooth test path idle.", 13, colorTextSecondary);
         directBtResult.setPadding(0, dp(4), 0, dp(2));
         directBtBody.addView(directBtResult);
         LinearLayout directInputGroup = outlinedGroup();
@@ -378,7 +446,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         directLiveDependents.setPadding(0, dp(4), 0, 0);
         directBtTriggerLive = text("Live controls: move sticks/triggers or press buttons\n" +
                 "Sticks L 0.00,0.00 | R 0.00,0.00\n" +
-                "Triggers L2 0.00 (0/255) | R2 0.00 (0/255)\nButtons none", 14, Color.WHITE);
+                "Triggers L2 0.00 (0/255) | R2 0.00 (0/255)\nButtons none", 14, colorOnSurface);
         directBtTriggerLive.setTypeface(Typeface.MONOSPACE);
         directBtTriggerLive.setPadding(0, dp(4), 0, dp(2));
         directLiveDependents.addView(directBtTriggerLive);
@@ -401,13 +469,13 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout connection = card();
         LinearLayout stateRow = horizontal();
         stateRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView controllerIcon = text("🎮", 30, Color.WHITE);
+        TextView controllerIcon = text("🎮", 30, colorOnSurface);
         controllerIcon.setGravity(Gravity.CENTER);
         stateRow.addView(controllerIcon, new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout stateTexts = vertical();
-        statusTitle = text(getString(R.string.dualsense_bridge_not_connected), 18, Color.WHITE);
+        statusTitle = text(getString(R.string.dualsense_bridge_not_connected), 18, colorOnSurface);
         statusTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        statusDetails = text("", 13, TEXT_SECONDARY);
+        statusDetails = text("", 13, colorTextSecondary);
         statusDetails.setPadding(0, dp(3), 0, 0);
         stateTexts.addView(statusTitle);
         stateTexts.addView(statusDetails);
@@ -420,11 +488,11 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         batteryLedRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout batteryLedText = vertical();
         TextView batteryLedTitle = text(getString(R.string.dualsense_bridge_battery_led),
-                15, Color.WHITE);
+                15, colorOnSurface);
         batteryLedTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         batteryLedText.addView(batteryLedTitle);
         batteryLedText.addView(text(getString(R.string.dualsense_bridge_battery_led_summary),
-                12, TEXT_SECONDARY));
+                12, colorTextSecondary));
         batteryLedRow.addView(batteryLedText, weighted());
         Switch batteryLedSwitch = new Switch(this);
         batteryLedSwitch.setContentDescription(getString(R.string.dualsense_bridge_battery_led));
@@ -439,11 +507,11 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         lowBatteryRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout lowBatteryText = vertical();
         TextView lowBatteryTitle = text(getString(R.string.dualsense_bridge_low_battery_blink),
-                15, Color.WHITE);
+                15, colorOnSurface);
         lowBatteryTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         lowBatteryText.addView(lowBatteryTitle);
         lowBatteryText.addView(text(getString(R.string.dualsense_bridge_low_battery_blink_summary),
-                12, TEXT_SECONDARY));
+                12, colorTextSecondary));
         lowBatteryRow.addView(lowBatteryText, weighted());
         Switch lowBatterySwitch = new Switch(this);
         lowBatterySwitch.setContentDescription(
@@ -482,7 +550,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         });
         connection.addView(labelled("Bluetooth adapter profile", hciProfile));
         TextView profileHint = text("Profiles 2 and 3 are isolated from the proven Generic HCI path. " +
-                "Auto selects the matching profile only for its known adapter.", 12, TEXT_SECONDARY);
+                "Auto selects the matching profile only for its known adapter.", 12, colorTextSecondary);
         profileHint.setPadding(0, dp(1), 0, dp(6));
         connection.addView(profileHint);
 
@@ -510,7 +578,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout microphoneTestLauncher = horizontal();
         microphoneTestLauncher.setGravity(Gravity.CENTER_VERTICAL);
         TextView microphoneTestHint = text("DualSense Bluetooth microphone diagnostic", 13,
-                TEXT_SECONDARY);
+                colorTextSecondary);
         microphoneTestLauncher.addView(microphoneTestHint, weighted());
         microphoneTestLauncher.addView(iconButton(android.R.drawable.ic_btn_speak_now,
                 "Open DualSense microphone test", v -> togglePanel(microphoneTestPanel)));
@@ -524,10 +592,10 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         diagnosticsPanel.setVisibility(View.GONE);
         diagnosticsPanel.addView(panelHeader(getString(R.string.dualsense_bridge_diagnostics),
                 getString(R.string.dualsense_bridge_diagnostics_summary), diagnosticsPanel));
-        inputView = text("", 13, Color.WHITE);
+        inputView = text("", 13, colorOnSurface);
         inputView.setPadding(0, dp(8), 0, dp(12));
         diagnosticsPanel.addView(inputView);
-        logView = text("", 11, TEXT_SECONDARY);
+        logView = text("", 11, colorTextSecondary);
         logView.setTypeface(Typeface.MONOSPACE);
         logView.setTextIsSelectable(true);
         logScroll = new ScrollView(this);
@@ -552,27 +620,27 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 "Custom adaptive-trigger effects via the DS5_Bridge companion", panel));
         TextView description = text("Start is the trigger-travel position. Wall is the wall position for weapon " +
                 "effects or frequency for vibration. Force is the effect strength. Preview lasts 2.5 seconds; " +
-                "Apply persists until reset or a game overrides it.", 13, TEXT_SECONDARY);
+                "Apply persists until reset or a game overrides it.", 13, colorTextSecondary);
         description.setPadding(0, dp(8), 0, dp(4));
         panel.addView(description);
         companionTriggerModeSpinner = spinner(new String[]{"Feedback", "Weapon", "Vibration"});
         panel.addView(labelled("Effect mode", companionTriggerModeSpinner));
         companionTriggerTargetSpinner = spinner(new String[]{"Both triggers (L2 + R2)", "L2 only", "R2 only"});
         panel.addView(labelled("Target", companionTriggerTargetSpinner));
-        TextView startLabel = text("Start position: 25%", 13, Color.WHITE);
+        TextView startLabel = text("Start position: 25%", 13, colorOnSurface);
         panel.addView(startLabel);
         companionTriggerStartBar = slider(100, 25, progress ->
                 startLabel.setText("Start position: " + progress + "%"));
         panel.addView(companionTriggerStartBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView wallLabel = text("Wall / frequency: 70%", 13, Color.WHITE);
+        TextView wallLabel = text("Wall / frequency: 70%", 13, colorOnSurface);
         wallLabel.setPadding(0, dp(4), 0, 0);
         panel.addView(wallLabel);
         companionTriggerWallBar = slider(100, 70, progress ->
                 wallLabel.setText("Wall / frequency: " + progress + "%"));
         panel.addView(companionTriggerWallBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView forceLabel = text("Force / strength: 80%", 13, Color.WHITE);
+        TextView forceLabel = text("Force / strength: 80%", 13, colorOnSurface);
         forceLabel.setPadding(0, dp(4), 0, 0);
         panel.addView(forceLabel);
         companionTriggerForceBar = slider(100, 80, progress ->
@@ -585,7 +653,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         actions.addView(actionButton("Apply custom effect", false,
                 view -> startCompanionCustomTrigger(false)), weightedWithMargin());
         panel.addView(actions, match(dp(4)));
-        companionTriggerLabStatus = text("Custom trigger lab idle.", 13, TEXT_SECONDARY);
+        companionTriggerLabStatus = text("Custom trigger lab idle.", 13, colorTextSecondary);
         companionTriggerLabStatus.setPadding(0, dp(4), 0, 0);
         panel.addView(companionTriggerLabStatus);
         return panel;
@@ -598,11 +666,11 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         TextView description = text("Records the raw DualSense Bluetooth microphone, " +
                 "decodes it locally, then plays it through this phone's media output. " +
                 "Live monitor bypasses recording and host forwarding.",
-                13, TEXT_SECONDARY);
+                13, colorTextSecondary);
         description.setPadding(0, dp(8), 0, dp(5));
         panel.addView(description);
 
-        microphoneTestStatus = text("Idle", 13, Color.WHITE);
+        microphoneTestStatus = text("Idle", 13, colorOnSurface);
         microphoneTestStatus.setPadding(0, dp(6), 0, dp(4));
         panel.addView(microphoneTestStatus);
 
@@ -680,7 +748,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         DualSenseInput input = DualSenseBridge.getLatestInput();
         statusTitle.setText(connected ? R.string.dualsense_bridge_connected :
                 R.string.dualsense_bridge_not_connected);
-        statusTitle.setTextColor(connected ? CONNECTED : Color.WHITE);
+        statusTitle.setTextColor(connected ? colorConnected : colorOnSurface);
         statusDetails.setText(DualSenseBridge.getStatus() + "\nAdapter profile: " +
                 DualSenseBridge.activeHciProfileName());
         if (connected && input.getBatteryPercent() >= 0) {
@@ -713,9 +781,9 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         deviceContainer.removeAllViews();
         if (devices.isEmpty()) {
             LinearLayout empty = card();
-            empty.addView(text(getString(R.string.dualsense_bridge_no_controllers), 16, Color.WHITE));
+            empty.addView(text(getString(R.string.dualsense_bridge_no_controllers), 16, colorOnSurface));
             TextView hint = text(getString(R.string.dualsense_bridge_pairing_hint),
-                    13, TEXT_SECONDARY);
+                    13, colorTextSecondary);
             hint.setPadding(0, dp(5), 0, 0);
             empty.addView(hint);
             deviceContainer.addView(empty, match(dp(6)));
@@ -724,18 +792,18 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             LinearLayout row = card();
             LinearLayout top = horizontal();
             top.setGravity(Gravity.CENTER_VERTICAL);
-            TextView icon = text("🎮", 23, Color.WHITE);
+            TextView icon = text("🎮", 23, colorOnSurface);
             top.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
             LinearLayout labels = vertical();
-            TextView name = text(device.getName(), 16, Color.WHITE);
+            TextView name = text(device.getName(), 16, colorOnSurface);
             name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             labels.addView(name);
-            labels.addView(text(device.getAddress(), 12, TEXT_SECONDARY));
+            labels.addView(text(device.getAddress(), 12, colorTextSecondary));
             top.addView(labels, weighted());
             row.addView(top);
             String detail = device.getState() +
                     (device.getRssi() != null ? "  •  Signal " + device.getRssi() + " dBm" : "");
-            TextView deviceState = text(detail, 13, TEXT_SECONDARY);
+            TextView deviceState = text(detail, 13, colorTextSecondary);
             deviceState.setPadding(dp(42), dp(5), 0, 0);
             row.addView(deviceState);
             LinearLayout deviceActions = horizontal();
@@ -784,10 +852,10 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout row = horizontal();
         row.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout labels = vertical();
-        TextView heading = text(title, 18, Color.WHITE);
+        TextView heading = text(title, 18, colorOnSurface);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         labels.addView(heading);
-        labels.addView(text(subtitle, 12, TEXT_SECONDARY));
+        labels.addView(text(subtitle, 12, colorTextSecondary));
         row.addView(labels, weighted());
         row.addView(iconButton(android.R.drawable.ic_menu_close_clear_cancel,
                 "Close", v -> panel.setVisibility(View.GONE)));
@@ -799,10 +867,10 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout row = horizontal();
         row.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout labels = vertical();
-        TextView heading = text(title, 18, Color.WHITE);
+        TextView heading = text(title, 18, colorOnSurface);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         labels.addView(heading);
-        labels.addView(text(subtitle, 12, TEXT_SECONDARY));
+        labels.addView(text(subtitle, 12, colorTextSecondary));
         row.addView(labels, weighted());
         row.addView(iconButton(android.R.drawable.ic_menu_info_details,
                 "Wired USB connection diagnostics", diagnosticsAction));
@@ -814,10 +882,10 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private View sectionTitle(String title, String subtitle) {
         LinearLayout section = vertical();
         section.setPadding(dp(3), dp(14), dp(3), dp(8));
-        TextView heading = text(title, 18, Color.WHITE);
+        TextView heading = text(title, 14, colorPrimary);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         section.addView(heading);
-        section.addView(text(subtitle, 12, TEXT_SECONDARY));
+        section.addView(text(subtitle, 12, colorTextSecondary));
         return section;
     }
 
@@ -890,7 +958,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
                 directBtProbeInFlight.set(false);
                 if (isFinishing() || isDestroyed() || directBtStatusTitle == null) return;
                 directBtStatusTitle.setText(result ? "DualSense Bluetooth connected" : "No direct Bluetooth DualSense connected");
-                directBtStatusTitle.setTextColor(result ? CONNECTED : Color.WHITE);
+                directBtStatusTitle.setTextColor(result ? colorConnected : colorOnSurface);
                 directBtStatusDetails.setText(result
                         ? "Connected through Android Bluetooth"
                         : "Pair the controller in Android Bluetooth settings");
@@ -1357,7 +1425,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         }
         if (bridges.isEmpty()) {
             wiredStatusTitle.setText("No wired DualSense connected");
-            wiredStatusTitle.setTextColor(Color.WHITE);
+            wiredStatusTitle.setTextColor(colorOnSurface);
             usbBridgeStatus.setText("No matching USB controller enumerated\nDirect wired USB path ready");
             wiredBatteryView.setVisibility(View.GONE);
             usbBridgePermissionButton.setEnabled(false);
@@ -1378,7 +1446,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         }
         if (active) {
             wiredStatusTitle.setText("DualSense connected via USB");
-            wiredStatusTitle.setTextColor(CONNECTED);
+            wiredStatusTitle.setTextColor(colorConnected);
             details.append("\nRaw HID active · input age ")
                     .append(Math.max(0, DualSenseController.getActiveInputAgeMs()))
                     .append(" ms · packets ").append(DualSenseController.getActiveInputPacketCount())
@@ -1392,12 +1460,12 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             }
         } else if (missingPermission) {
             wiredStatusTitle.setText("DualSense detected via USB");
-            wiredStatusTitle.setTextColor(Color.WHITE);
+            wiredStatusTitle.setTextColor(colorOnSurface);
             details.append("\nRequest USB access to enable wired controls");
             wiredBatteryView.setVisibility(View.GONE);
         } else {
             wiredStatusTitle.setText("DualSense wired USB connected");
-            wiredStatusTitle.setTextColor(CONNECTED);
+            wiredStatusTitle.setTextColor(colorConnected);
             details.append("\nAndroid input ready · raw HID starts when a stream claims it");
             wiredBatteryView.setVisibility(View.GONE);
         }
@@ -1440,7 +1508,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private View labelled(String label, View control) {
         LinearLayout group = vertical();
         group.setPadding(0, dp(7), 0, dp(4));
-        group.addView(text(label, 13, Color.WHITE));
+        group.addView(text(label, 13, colorOnSurface));
         group.addView(control, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return group;
@@ -1467,22 +1535,26 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
 
     private LinearLayout card() {
         LinearLayout view = vertical();
-        view.setPadding(dp(16), dp(15), dp(16), dp(15));
-        view.setBackground(rounded(CARD, CARD_BORDER, 18));
+        view.setPadding(dp(18), dp(16), dp(18), dp(16));
+        view.setBackground(rounded(colorCard, colorCardBorder, 24));
         return view;
     }
 
     private Button actionButton(String value, boolean primary, View.OnClickListener action) {
         Button button = new Button(this);
         button.setText(value);
-        button.setTextColor(primary ? 0xFF06111D : Color.WHITE);
+        button.setTextColor(primary ? colorOnPrimary : colorOnTonalButton);
         button.setAllCaps(false);
-        button.setMinHeight(dp(46));
-        GradientDrawable content = rounded(primary ? PRIMARY : 0xFF27313C,
-                primary ? PRIMARY : 0xFF465463, 13);
-        GradientDrawable mask = rounded(Color.WHITE, Color.WHITE, 13);
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(18), dp(10), dp(18), dp(10));
+        TextViewCompat.setTextAppearance(button, R.style.TextAppearance_Artemis_LabelLarge);
+        button.setTextColor(primary ? colorOnPrimary : colorOnTonalButton);
+        int bgColor = primary ? colorPrimary : colorTonalButton;
+        int strokeColor = primary ? colorPrimary : colorCardBorder;
+        GradientDrawable content = rounded(bgColor, strokeColor, 999);
+        GradientDrawable mask = rounded(Color.WHITE, Color.WHITE, 999);
         button.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(primary ? 0x5506111D : 0x66FFFFFF), content, mask));
+                ColorStateList.valueOf(colorRipple), content, mask));
         button.setOnClickListener(action);
         return button;
     }
@@ -1494,10 +1566,10 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(8), 0, dp(2));
         LinearLayout labels = vertical();
-        TextView heading = text(title, 15, Color.WHITE);
+        TextView heading = text(title, 15, colorOnSurface);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         labels.addView(heading);
-        labels.addView(text(summary, 12, TEXT_SECONDARY));
+        labels.addView(text(summary, 12, colorTextSecondary));
         row.addView(labels, weighted());
         Switch toggle = new Switch(this);
         toggle.setChecked(checked);
@@ -1511,7 +1583,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private LinearLayout outlinedGroup() {
         LinearLayout group = vertical();
         group.setPadding(dp(14), dp(12), dp(14), dp(12));
-        group.setBackground(rounded(GROUP_BG, GROUP_BORDER, 14));
+        group.setBackground(rounded(colorGroupBg, colorGroupBorder, 18));
         return group;
     }
 
@@ -1544,7 +1616,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout row = horizontal();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(4), 0, dp(4));
-        TextView heading = text(label, 14, TEXT_SECONDARY);
+        TextView heading = text(label, 14, colorTextSecondary);
         row.addView(heading, weighted());
         dropdown.setLayoutParams(new LinearLayout.LayoutParams(dp(210), dp(48)));
         row.addView(dropdown);
@@ -1582,10 +1654,15 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private ImageButton iconButton(int icon, String description, View.OnClickListener action) {
         ImageButton button = new ImageButton(this);
         button.setImageResource(icon);
-        button.setColorFilter(Color.WHITE);
+        ImageViewCompat.setImageTintList(button, ColorStateList.valueOf(colorOnSurface));
         button.setContentDescription(description);
-        button.setBackground(rounded(0xFF27313C, 0xFF465463, 13));
+        GradientDrawable content = rounded(colorIconButton, colorCardBorder, 999);
+        GradientDrawable mask = rounded(Color.WHITE, Color.WHITE, 999);
+        button.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(colorRipple), content, mask));
         button.setPadding(dp(12), dp(12), dp(12), dp(12));
+        button.setScaleType(ImageButton.ScaleType.CENTER_INSIDE);
+        button.setFocusable(true);
         button.setOnClickListener(action);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(48), dp(48));
         params.setMargins(dp(6), 0, 0, 0);
@@ -1594,11 +1671,11 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     }
 
     private TextView pill(String value) {
-        TextView view = text(value, 12, Color.WHITE);
+        TextView view = text(value, 12, colorPillFg);
         view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         view.setGravity(Gravity.CENTER);
-        view.setPadding(dp(11), dp(5), dp(11), dp(5));
-        view.setBackground(rounded(0xFF27313C, 0xFF465463, 20));
+        view.setPadding(dp(12), dp(6), dp(12), dp(6));
+        view.setBackground(rounded(colorPillBg, colorCardBorder, 999));
         return view;
     }
 

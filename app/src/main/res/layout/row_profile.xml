@@ -1,11 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:layout_marginTop="@dimen/m3_space_xs"
+    android:layout_marginBottom="@dimen/m3_space_sm"
+    android:background="@drawable/bg_m3_card"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:minHeight="76dp"
     android:orientation="horizontal"
-    android:padding="16dp"
-    android:background="?android:attr/selectableItemBackground"
-    android:gravity="center_vertical">
+    android:paddingStart="@dimen/m3_space_md"
+    android:paddingTop="14dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="14dp">
+
+    <RadioButton
+        android:id="@+id/profileActive"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="10dp"
+        android:focusable="true"
+        android:minWidth="@dimen/m3_touch_target_min"
+        android:minHeight="@dimen/m3_touch_target_min"
+        app:buttonTint="?attr/colorPrimary" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -17,45 +36,46 @@
             android:id="@+id/profileName"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp"
-            android:textStyle="bold"
+            android:ellipsize="end"
             android:singleLine="true"
-            android:ellipsize="end" />
+            android:textAppearance="@style/TextAppearance.Artemis.TitleMedium"
+            android:textColor="?attr/colorOnSurface" />
 
         <TextView
             android:id="@+id/profileTimestamp"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="#CCCCCC"
-            android:textSize="12sp" />
+            android:layout_marginTop="@dimen/m3_space_xs"
+            android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="13sp" />
 
     </LinearLayout>
 
-    <RadioButton
-        android:id="@+id/profileActive"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_marginLeft="8dp"
-        android:layout_marginEnd="8dp"
-        android:layout_marginRight="8dp" />
-
     <ImageButton
         android:id="@+id/editProfile"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:contentDescription="Edit profile"
-        android:src="@drawable/ic_edit" />
+        android:layout_width="@dimen/m3_touch_target_min"
+        android:layout_height="@dimen/m3_touch_target_min"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_m3_icon_button"
+        android:contentDescription="@string/profile_manager_edit_profile"
+        android:focusable="true"
+        android:padding="12dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_edit"
+        app:tint="?attr/colorOnSurface" />
 
     <ImageButton
         android:id="@+id/deleteProfile"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:contentDescription="Delete profile"
-        android:src="@drawable/ic_delete" />
+        android:layout_width="@dimen/m3_touch_target_min"
+        android:layout_height="@dimen/m3_touch_target_min"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_m3_icon_button"
+        android:contentDescription="@string/profile_manager_delete_profile"
+        android:focusable="true"
+        android:padding="12dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_delete"
+        app:tint="?attr/colorError" />
 
 </LinearLayout>

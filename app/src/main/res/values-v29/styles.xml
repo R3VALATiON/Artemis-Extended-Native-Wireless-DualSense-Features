@@ -1,11 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppBaseTheme" parent="Theme.Material3.Dark.NoActionBar">
+    <!--
+        API 29+ edge-to-edge transparent system bars and force-dark opt-out,
+        while inheriting all Material 3 Expressive colors, shapes, typography,
+        and widget bindings from values/styles.xml via AppTheme.
+    -->
+    <style name="AppTheme" parent="AppBaseTheme">
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
         <!-- Avoid some systems like MIUI which break the visibility of games title -->
         <item name="android:forceDarkAllowed">false</item>
     </style>
 
     <style name="SettingsTheme" parent="AppTheme">
+        <item name="preferenceTheme">@style/ThemeOverlay.Artemis.Preference</item>
     </style>
 </resources>

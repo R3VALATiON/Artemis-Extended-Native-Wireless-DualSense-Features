@@ -3,8 +3,14 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Flat white PlayStation 5 system icon (remote play). CC0-1.0, derived from Simple Icons "Playstation". -->
+    <!-- Clean Remote Play console + broadcast waves icon -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M12,2 C9.2,2 7,4 6.5,7 L6.5,17 C6.5,19.8 8.5,22 12,22 C15.5,22 17.5,19.8 17.5,17 L17.5,7 C17,4 14.8,2 12,2 Z" />
+        android:pathData="M17.5,9.5H6.5C4.57,9.5 3,11.07 3,13v3.5C3,18.43 4.57,20 6.5,20c1.09,0 2.09,-0.5 2.75,-1.35L10.3,17.3h3.4l1.05,1.35C15.41,19.5 16.41,20 17.5,20c1.93,0 3.5,-1.57 3.5,-3.5V13C21,11.07 19.43,9.5 17.5,9.5zM9.5,15.25H8v1.5H6.75v-1.5H5.25V14h1.5v-1.5H8V14h1.5V15.25zM15.75,16.25c-0.55,0 -1,-0.45 -1,-1s0.45,-1 1,-1s1,0.45 1,1S16.3,16.25 15.75,16.25zM18,14c-0.55,0 -1,-0.45 -1,-1s0.45,-1 1,-1s1,0.45 1,1S18.55,14 18,14z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,3.5c-2.62,0 -5.01,1.02 -6.8,2.68l1.28,1.28C7.95,6.1 9.88,5.3 12,5.3s4.05,0.8 5.52,2.16l1.28,-1.28C17.01,4.52 14.62,3.5 12,3.5z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,6.4c-1.74,0 -3.32,0.68 -4.5,1.79l1.28,1.28C9.64,8.68 10.77,8.2 12,8.2s2.36,0.48 3.22,1.27l1.28,-1.28C15.32,7.08 13.74,6.4 12,6.4z" />
 </vector>

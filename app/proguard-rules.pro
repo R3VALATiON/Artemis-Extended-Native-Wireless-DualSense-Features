@@ -46,3 +46,10 @@
 # MPAndroidChart
 -keep class com.github.mikephil.charting.** { *; }
 -dontwarn com.github.mikephil.charting.**
+
+# Remote Play, PSN OAuth, and DualSense (JNI callbacks, constructors, Gson/reflection)
+-keep class com.limelight.RemotePlayInternetActivity { *; }
+-keep class com.limelight.RemotePlayInternetActivity$* { *; }
+-keep class com.limelight.remoteplay.** { *; }
+-keep class com.limelight.psn.** { *; }
+-keep class com.limelight.dualsense.** { *; }

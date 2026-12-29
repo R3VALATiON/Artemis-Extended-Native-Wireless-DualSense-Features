@@ -1,4 +1,62 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Existing color tokens (preserved for compatibility) -->
     <color name="profileAccent">#FF4081</color>
+
+    <!-- Google Pixel Material 3 Expressive Dark tonal surface palette -->
+    <color name="m3_surface">#101318</color>
+    <color name="m3_surface_dim">#0C0F14</color>
+    <color name="m3_surface_bright">#363C49</color>
+    <color name="m3_surface_container_lowest">#0B0E12</color>
+    <color name="m3_surface_container_low">#171B22</color>
+    <color name="m3_surface_container">#1C212A</color>
+    <color name="m3_surface_container_high">#262C37</color>
+    <color name="m3_surface_container_highest">#313846</color>
+    <color name="m3_surface_variant">#262C37</color>
+    <color name="m3_inverse_surface">#E3E8F1</color>
+    <color name="m3_inverse_on_surface">#262C37</color>
+
+    <!-- Primary (Pixel expressive cornflower-indigo blue) -->
+    <color name="m3_primary">#A8C7FA</color>
+    <color name="m3_on_primary">#062E6F</color>
+    <color name="m3_primary_container">#1B3B73</color>
+    <color name="m3_on_primary_container">#D3E3FD</color>
+    <color name="m3_inverse_primary">#1B5BB5</color>
+
+    <!-- Secondary (Soft sky accent) -->
+    <color name="m3_secondary">#C2E7FF</color>
+    <color name="m3_on_secondary">#003355</color>
+    <color name="m3_secondary_container">#1E3A52</color>
+    <color name="m3_on_secondary_container">#D9F1FF</color>
+
+    <!-- Tertiary (Expressive violet accent for Remote Play / DualSense highlights) -->
+    <color name="m3_tertiary">#D7B9FF</color>
+    <color name="m3_on_tertiary">#3A106E</color>
+    <color name="m3_tertiary_container">#4F2684</color>
+    <color name="m3_on_tertiary_container">#EEDCFF</color>
+
+    <!-- Content & Outlines -->
+    <color name="m3_on_surface">#E3E8F1</color>
+    <color name="m3_on_surface_variant">#B8C1D1</color>
+    <color name="m3_outline">#848E9F</color>
+    <color name="m3_outline_variant">#363E4D</color>
+
+    <!-- Semantic feedback colors -->
+    <color name="m3_error">#FFB4AB</color>
+    <color name="m3_on_error">#690005</color>
+    <color name="m3_error_container">#93000A</color>
+    <color name="m3_on_error_container">#FFDAD6</color>
+
+    <color name="m3_success">#81E3A6</color>
+    <color name="m3_on_success">#00391C</color>
+    <color name="m3_success_container">#134229</color>
+    <color name="m3_on_success_container">#A6F5C4</color>
+
+    <color name="m3_warning">#FCD17B</color>
+    <color name="m3_on_warning">#3F2D00</color>
+    <color name="m3_warning_container">#4A370F</color>
+    <color name="m3_on_warning_container">#FFE4AD</color>
+
+    <!-- Subtle highlight / ripple tint -->
+    <color name="m3_ripple_dark">#26A8C7FA</color>
 </resources>

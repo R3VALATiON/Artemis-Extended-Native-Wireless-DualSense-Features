@@ -1,54 +1,105 @@
 <?xml version="1.0" encoding="utf-8"?>
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/profilesRoot"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="?attr/colorSurface">
+
+    <LinearLayout
+        android:id="@+id/profilesHeader"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_alignParentTop="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/m3_space_md"
+        android:paddingTop="@dimen/m3_space_md"
+        android:paddingEnd="@dimen/m3_space_md"
+        android:paddingBottom="@dimen/m3_space_sm">
+
+        <ImageButton
+            android:id="@+id/profilesBackButton"
+            android:layout_width="@dimen/m3_touch_target_min"
+            android:layout_height="@dimen/m3_touch_target_min"
+            android:background="@drawable/bg_m3_icon_button"
+            android:contentDescription="@android:string/cancel"
+            android:focusable="true"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_arrow_back"
+            app:tint="?attr/colorOnSurface" />
+
+        <TextView
+            android:id="@+id/profilesTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/profile_manager_choose_profile"
+            android:textAppearance="@style/TextAppearance.Artemis.HeadlineSmall" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/profilesDescription"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="16dp"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="8dp"
+        android:layout_below="@id/profilesHeader"
+        android:layout_marginStart="@dimen/m3_space_md"
+        android:layout_marginTop="@dimen/m3_space_xs"
+        android:layout_marginEnd="@dimen/m3_space_md"
+        android:layout_marginBottom="@dimen/m3_space_sm"
+        android:background="@drawable/bg_m3_card_tonal"
+        android:paddingStart="@dimen/m3_space_md"
+        android:paddingTop="12dp"
+        android:paddingEnd="@dimen/m3_space_md"
+        android:paddingBottom="12dp"
         android:text="@string/profile_manager_profiles_description"
-        android:textColor="#CCCCCC"
-        android:textSize="14sp" />
+        android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
+        android:textColor="?attr/colorOnSurfaceVariant" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/profilesRecyclerView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_below="@id/profilesDescription"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="16dp"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp" />
+        android:layout_marginStart="@dimen/m3_space_md"
+        android:layout_marginTop="@dimen/m3_space_xs"
+        android:layout_marginEnd="@dimen/m3_space_md"
+        android:clipToPadding="false"
+        android:paddingTop="@dimen/m3_space_xs"
+        android:paddingBottom="96dp" />
 
     <LinearLayout
         android:id="@+id/emptyState"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_centerInParent="true"
-        android:orientation="vertical"
+        android:layout_marginStart="@dimen/m3_space_lg"
+        android:layout_marginEnd="@dimen/m3_space_lg"
+        android:background="@drawable/bg_m3_card"
         android:gravity="center"
+        android:orientation="vertical"
+        android:padding="@dimen/m3_space_lg"
         android:visibility="gone">
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:gravity="center"
             android:text="@string/profile_manager_no_profiles_yet"
-            android:textColor="#FFFFFF"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            android:textAppearance="@style/TextAppearance.Artemis.TitleLarge" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="@dimen/m3_space_sm"
+            android:gravity="center"
             android:text="@string/profile_manager_tap_create_profile"
-            android:textColor="#CCCCCC"
-            android:textSize="14sp" />
+            android:textAppearance="@style/TextAppearance.Artemis.BodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" />
 
     </LinearLayout>
 
@@ -58,10 +109,13 @@
         android:layout_height="wrap_content"
         android:layout_alignParentEnd="true"
         android:layout_alignParentBottom="true"
-        android:layout_margin="16dp"
-        android:layout_marginEnd="24dp"
-        android:layout_marginBottom="24dp"
+        android:layout_marginEnd="@dimen/m3_space_lg"
+        android:layout_marginBottom="@dimen/m3_space_lg"
         android:contentDescription="@string/profile_manager_new_profile"
-        android:src="@drawable/ic_add_base" />
+        android:focusable="true"
+        android:src="@drawable/ic_add_base"
+        app:backgroundTint="?attr/colorPrimaryContainer"
+        app:shapeAppearanceOverlay="@style/ShapeAppearance.Artemis.Corner.TonalCard"
+        app:tint="?attr/colorOnPrimaryContainer" />
 
 </RelativeLayout>

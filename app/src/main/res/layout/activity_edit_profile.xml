@@ -1,14 +1,76 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/edit_profile_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="?attr/colorSurface"
     android:orientation="vertical">
 
-    <androidx.appcompat.widget.Toolbar
-        android:id="@+id/toolbar"
+    <LinearLayout
+        android:id="@+id/edit_profile_header"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize" />
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/m3_space_md"
+        android:paddingTop="@dimen/m3_space_md"
+        android:paddingEnd="@dimen/m3_space_md"
+        android:paddingBottom="@dimen/m3_space_sm">
+
+        <ImageButton
+            android:id="@+id/edit_profile_back"
+            android:layout_width="@dimen/m3_touch_target_min"
+            android:layout_height="@dimen/m3_touch_target_min"
+            android:background="@drawable/bg_m3_icon_button"
+            android:contentDescription="@android:string/cancel"
+            android:focusable="true"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_arrow_back"
+            app:tint="?attr/colorOnSurface" />
+
+        <TextView
+            android:id="@+id/edit_profile_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="@style/TextAppearance.Artemis.HeadlineSmall" />
+
+        <ImageButton
+            android:id="@+id/edit_profile_rename"
+            android:layout_width="@dimen/m3_touch_target_min"
+            android:layout_height="@dimen/m3_touch_target_min"
+            android:layout_marginEnd="@dimen/m3_space_sm"
+            android:background="@drawable/bg_m3_icon_button"
+            android:contentDescription="@string/rename"
+            android:focusable="true"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_edit"
+            app:tint="?attr/colorOnSurface" />
+
+        <ImageButton
+            android:id="@+id/edit_profile_save"
+            android:layout_width="@dimen/m3_touch_target_min"
+            android:layout_height="@dimen/m3_touch_target_min"
+            android:background="@drawable/bg_m3_icon_button"
+            android:contentDescription="@string/save"
+            android:focusable="true"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_check"
+            app:tint="?attr/colorPrimary" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@drawable/bg_m3_divider" />
 
     <FrameLayout
         android:id="@+id/preferences_container"

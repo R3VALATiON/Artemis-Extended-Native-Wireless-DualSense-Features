@@ -4,6 +4,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.UnknownHostException;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.binding.crypto.AndroidCryptoProvider;
@@ -32,7 +33,6 @@ import com.limelight.utils.ShortcutHelper;
 import com.limelight.utils.UiHelper;
 
 import android.app.ActivityManager;
-import android.app.AlertDialog;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Context;
@@ -63,6 +63,7 @@ import android.widget.RelativeLayout;
 import android.widget.Toast;
 import android.widget.AdapterView.AdapterContextMenuInfo;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.PreferenceManager;
 
@@ -208,6 +209,11 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
             .commitAllowingStateLoss();
 
         noPcFoundLayout = findViewById(R.id.no_pc_found_layout);
+
+        // Always ensure the persistent "Remote Play" entry is present,
+        // even when no PCs are discovered.
+        ensureRemotePlayEntry();
+
         if (pcGridAdapter.getCount() == 0) {
             noPcFoundLayout.setVisibility(View.VISIBLE);
         }
@@ -600,23 +606,37 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     private void doOTPPair(final ComputerDetails computer) {
         Context context = PcView.this;
 
+        int padH = (int) UiHelper.dpToPx(context, 24);
+        int padV = (int) UiHelper.dpToPx(context, 16);
+        int fieldGap = (int) UiHelper.dpToPx(context, 12);
+        int fieldPadH = (int) UiHelper.dpToPx(context, 14);
+        int fieldPadV = (int) UiHelper.dpToPx(context, 12);
+
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(50, 40, 50, 40);
+        layout.setPadding(padH, padV, padH, padV);
 
         final EditText otpInput = new EditText(context);
         otpInput.setHint("PIN");
         otpInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         otpInput.setFilters(new InputFilter[] { new InputFilter.LengthFilter(4) });
+        otpInput.setBackgroundResource(R.drawable.bg_m3_input_field);
+        otpInput.setPadding(fieldPadH, fieldPadV, fieldPadH, fieldPadV);
 
         final EditText passphraseInput = new EditText(context);
         passphraseInput.setHint(getString(R.string.pair_passphrase_hint));
         passphraseInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        passphraseInput.setBackgroundResource(R.drawable.bg_m3_input_field);
+        passphraseInput.setPadding(fieldPadH, fieldPadV, fieldPadH, fieldPadV);
+        LinearLayout.LayoutParams passphraseParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        passphraseParams.topMargin = fieldGap;
+        passphraseInput.setLayoutParams(passphraseParams);
 
         layout.addView(otpInput);
         layout.addView(passphraseInput);
 
-        AlertDialog.Builder dialogBuilder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder dialogBuilder = new MaterialAlertDialogBuilder(context);
         dialogBuilder.setTitle(R.string.pcview_menu_pair_pc_otp);
         dialogBuilder.setView(layout);
 
@@ -963,7 +983,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
      * "Local" (LAN discovery) or "Internet" (PSN / internet Remote Play).
      */
     private void showRemotePlayChoiceDialog() {
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.remoteplay_title)
                 .setItems(new CharSequence[] {
                         getString(R.string.remoteplay_local),

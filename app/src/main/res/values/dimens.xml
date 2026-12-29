@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
 
     <!-- Default screen margins, per the Android Design guidelines. -->
@@ -5,5 +6,21 @@
     <dimen name="activity_vertical_margin">16dp</dimen>
     <dimen name="tv_channel_logo_width">80dp</dimen>
     <dimen name="tv_channel_logo_height">80dp</dimen>
+
+    <!-- Google Pixel Material 3 Expressive shape tokens -->
+    <dimen name="m3_corner_card">24dp</dimen>
+    <dimen name="m3_corner_card_nested">18dp</dimen>
+    <dimen name="m3_corner_card_tonal">20dp</dimen>
+    <dimen name="m3_corner_dialog">28dp</dimen>
+    <dimen name="m3_corner_pill">999dp</dimen>
+    <dimen name="m3_corner_input">16dp</dimen>
+
+    <!-- Expressive spacing rhythm & layout bounds -->
+    <dimen name="m3_space_xs">4dp</dimen>
+    <dimen name="m3_space_sm">8dp</dimen>
+    <dimen name="m3_space_md">16dp</dimen>
+    <dimen name="m3_space_lg">24dp</dimen>
+    <dimen name="m3_touch_target_min">48dp</dimen>
+    <dimen name="m3_max_content_width">720dp</dimen>
 
 </resources>

@@ -170,7 +170,8 @@ class RemotePlayPsnProvider(
     private val lock = Any()
     companion object {
         private const val TAG = "RemotePlayPsnProvider"
-        private const val PREFS_NAME = "artemis_remoteplay_psn"
+        // Shared with PsnTokenProvider and RemotePlayLocalActivity so tokens are visible across flows.
+        private const val PREFS_NAME = "artemis_psn_tokens"
 
         // Persisted keys
         private const val K_PSN_ONLINE_ID = "psn_online_id"
@@ -180,8 +181,8 @@ class RemotePlayPsnProvider(
         private const val K_ID_TOKEN = "id_token"
         private const val K_TOKEN_TYPE = "token_type"
         private const val K_SCOPE = "scope"
-        private const val K_ACCESS_EXPIRY_MS = "access_expiry_ms"
-        private const val K_REFRESH_EXPIRY_MS = "refresh_expiry_ms"
+        private const val K_ACCESS_EXPIRY_MS = "expires_at_ms"
+        private const val K_REFRESH_EXPIRY_MS = "refresh_expires_at_ms"
         private const val K_RP_REGIST_KEY_B64 = "rp_regist_key_b64"
         private const val K_RP_KEY_B64 = "rp_key_b64"
         private const val K_REGIST_TARGET = "regist_target"

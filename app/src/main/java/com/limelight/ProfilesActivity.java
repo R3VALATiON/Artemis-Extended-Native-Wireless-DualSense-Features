@@ -5,6 +5,9 @@ import android.os.Bundle;
 import android.view.View;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -24,6 +27,29 @@ public class ProfilesActivity extends AppCompatActivity implements ProfilesManag
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_profiles);
+
+        View backButton = findViewById(R.id.profilesBackButton);
+        if (backButton != null) {
+            backButton.setOnClickListener(v -> finish());
+        }
+        View header = findViewById(R.id.profilesHeader);
+        if (header != null) {
+            final int baseStart = header.getPaddingStart();
+            final int baseTop = header.getPaddingTop();
+            final int baseEnd = header.getPaddingEnd();
+            final int baseBottom = header.getPaddingBottom();
+            ViewCompat.setOnApplyWindowInsetsListener(header, (v, windowInsets) -> {
+                Insets bars = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                v.setPaddingRelative(
+                        baseStart + bars.left,
+                        baseTop + bars.top,
+                        baseEnd + bars.right,
+                        baseBottom);
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(header);
+        }
 
         // Setup RecyclerView
         recyclerView = findViewById(R.id.profilesRecyclerView);

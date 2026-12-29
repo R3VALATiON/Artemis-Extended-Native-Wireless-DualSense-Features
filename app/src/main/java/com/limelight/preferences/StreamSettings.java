@@ -21,6 +21,9 @@ import android.os.Vibrator;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.DialogFragment;
 import androidx.preference.CheckBoxPreference;
 import androidx.preference.EditTextPreference;
@@ -47,8 +50,10 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.android.material.color.MaterialColors;
 import com.google.gson.Gson;
 import com.limelight.DebugInfoActivity;
 import com.limelight.BuildConfig;
@@ -109,7 +114,33 @@ public class StreamSettings extends AppCompatActivity {
 
         setContentView(R.layout.activity_stream_settings);
 
-//        UiHelper.notifyNewRootView(this);
+        TextView titleView = findViewById(R.id.stream_settings_title);
+        if (titleView != null) {
+            CharSequence label = getTitle();
+            titleView.setText(TextUtils.isEmpty(label) ? "Streaming Settings" : label);
+        }
+        View backButton = findViewById(R.id.stream_settings_back);
+        if (backButton != null) {
+            backButton.setOnClickListener(v -> onBackPressed());
+        }
+        View header = findViewById(R.id.stream_settings_header);
+        if (header != null) {
+            final int baseStart = header.getPaddingStart();
+            final int baseTop = header.getPaddingTop();
+            final int baseEnd = header.getPaddingEnd();
+            final int baseBottom = header.getPaddingBottom();
+            ViewCompat.setOnApplyWindowInsetsListener(header, (v, windowInsets) -> {
+                Insets systemBars = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                v.setPaddingRelative(
+                        baseStart + systemBars.left,
+                        baseTop + systemBars.top,
+                        baseEnd + systemBars.right,
+                        baseBottom);
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(header);
+        }
     }
 
     @Override
@@ -334,16 +365,48 @@ public class StreamSettings extends AppCompatActivity {
 
             LinearLayout root = new LinearLayout(requireContext());
             root.setOrientation(LinearLayout.VERTICAL);
+            root.setLayoutParams(new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            root.setBackgroundColor(MaterialColors.getColor(
+                    requireContext(), com.google.android.material.R.attr.colorSurface, 0xFF101318));
             root.addView(createSettingsSearchBox());
             root.addView(preferencesView, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-            UiHelper.applyStatusBarPadding(root);
+            androidx.recyclerview.widget.RecyclerView listView = getListView();
+            if (listView != null) {
+                listView.setClipToPadding(false);
+                int sidePad = dp(8);
+                int bottomPad = dp(24);
+                listView.setPadding(sidePad, dp(4), sidePad, bottomPad);
+                ViewCompat.setOnApplyWindowInsetsListener(listView, (v, windowInsets) -> {
+                    Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+                    v.setPadding(sidePad + bars.left, dp(4), sidePad + bars.right, bottomPad + bars.bottom);
+                    return windowInsets;
+                });
+            } else {
+                UiHelper.applyStatusBarPadding(root);
+            }
             return root;
         }
 
         public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState, boolean unused) {
-            return super.onCreateView(inflater, container, savedInstanceState);
+            View view = super.onCreateView(inflater, container, savedInstanceState);
+            view.setBackgroundColor(MaterialColors.getColor(
+                    requireContext(), com.google.android.material.R.attr.colorSurface, 0xFF101318));
+            androidx.recyclerview.widget.RecyclerView listView = getListView();
+            if (listView != null) {
+                listView.setClipToPadding(false);
+                int sidePad = dp(8);
+                int bottomPad = dp(24);
+                listView.setPadding(sidePad, dp(4), sidePad, bottomPad);
+                ViewCompat.setOnApplyWindowInsetsListener(listView, (v, windowInsets) -> {
+                    Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+                    v.setPadding(sidePad + bars.left, dp(4), sidePad + bars.right, bottomPad + bars.bottom);
+                    return windowInsets;
+                });
+            }
+            return view;
         }
 
         @Override
@@ -553,24 +616,26 @@ public class StreamSettings extends AppCompatActivity {
         private EditText createSettingsSearchBox() {
             EditText searchBox = new EditText(requireContext());
             int horizontalPadding = dp(16);
-            int verticalPadding = dp(10);
+            int verticalPadding = dp(8);
+            int onSurface = MaterialColors.getColor(
+                    requireContext(), com.google.android.material.R.attr.colorOnSurface, 0xFFE3E8F1);
+            int onSurfaceVariant = MaterialColors.getColor(
+                    requireContext(), com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB8C1D1);
             searchBox.setSingleLine(true);
             searchBox.setHint(R.string.settings_search_hint);
-            searchBox.setTextColor(Color.WHITE);
-            searchBox.setHintTextColor(0xFFB8B8B8);
+            searchBox.setTextColor(onSurface);
+            searchBox.setHintTextColor(onSurfaceVariant);
             searchBox.setTextSize(16);
             searchBox.setInputType(InputType.TYPE_CLASS_TEXT);
             searchBox.setPadding(horizontalPadding, 0, horizontalPadding, 0);
-
-            GradientDrawable background = new GradientDrawable();
-            background.setColor(0xFF2B2B2F);
-            background.setCornerRadius(dp(12));
-            background.setStroke(dp(1), 0xFF4A4A50);
-            searchBox.setBackground(background);
+            searchBox.setBackgroundResource(R.drawable.bg_m3_input_field);
+            searchBox.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    android.R.drawable.ic_menu_search, 0, 0, 0);
+            searchBox.setCompoundDrawablePadding(dp(10));
 
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-            params.setMargins(dp(16), verticalPadding, dp(16), verticalPadding);
+            params.setMargins(dp(16), dp(4), dp(16), verticalPadding);
             searchBox.setLayoutParams(params);
 
             searchBox.addTextChangedListener(new android.text.TextWatcher() {
@@ -1403,4 +1468,3 @@ public class StreamSettings extends AppCompatActivity {
         }
     }
 }
-

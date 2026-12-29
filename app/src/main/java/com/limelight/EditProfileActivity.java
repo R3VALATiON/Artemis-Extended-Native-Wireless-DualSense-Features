@@ -3,20 +3,23 @@ package com.limelight;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.LayoutInflater;
-import android.view.Menu;
-import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageButton;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.widget.Toolbar;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceGroup;
 import androidx.preference.PreferenceManager;
 
+import com.google.android.material.color.MaterialColors;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.preferences.StreamSettings;
 import com.limelight.profiles.ProfilesManager;
@@ -34,6 +37,7 @@ public class EditProfileActivity extends AppCompatActivity {
     private InMemorySharedPreferences inMemoryPrefs;
     private ProfilePreferenceFragment prefsFragment;
     private String pendingProfileName; // Holds new name for unsaved profiles
+    private TextView headerTitleView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,10 +46,34 @@ public class EditProfileActivity extends AppCompatActivity {
 
         UiHelper.setLocale(this);
 
-        // Setup toolbar
-        Toolbar toolbar = findViewById(R.id.toolbar);
-        setSupportActionBar(toolbar);
-        getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+        // Setup M3 Expressive header matching StreamSettings & ProfilesActivity
+        View header = findViewById(R.id.edit_profile_header);
+        headerTitleView = findViewById(R.id.edit_profile_title);
+        ImageButton backButton = findViewById(R.id.edit_profile_back);
+        ImageButton renameButton = findViewById(R.id.edit_profile_rename);
+        ImageButton saveButton = findViewById(R.id.edit_profile_save);
+        if (backButton != null) {
+            backButton.setOnClickListener(v -> finish());
+        }
+        if (renameButton != null) {
+            renameButton.setOnClickListener(v -> showRenameDialog());
+        }
+        if (saveButton != null) {
+            saveButton.setOnClickListener(v -> saveProfile());
+        }
+        if (header != null) {
+            final int hStart = header.getPaddingStart();
+            final int hTop = header.getPaddingTop();
+            final int hEnd = header.getPaddingEnd();
+            final int hBottom = header.getPaddingBottom();
+            ViewCompat.setOnApplyWindowInsetsListener(header, (v, windowInsets) -> {
+                Insets bars = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                v.setPaddingRelative(hStart + bars.left, hTop + bars.top, hEnd + bars.right, hBottom);
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(header);
+        }
 
         // Get profile UUID from intent
         profileUuid = getIntent().getStringExtra("profileUuid");
@@ -86,27 +114,11 @@ public class EditProfileActivity extends AppCompatActivity {
     }
 
     @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        getMenuInflater().inflate(R.menu.edit_profile_menu, menu);
-        return true;
-    }
-
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        int id = item.getItemId();
-
-        if (id == android.R.id.home) {
-            finish();
-            return true;
-        } else if (id == R.id.action_save) {
-            saveProfile();
-            return true;
-        } else if (id == R.id.action_rename) {
-            showRenameDialog();
-            return true;
+    public void setTitle(CharSequence title) {
+        super.setTitle(title);
+        if (headerTitleView != null) {
+            headerTitleView.setText(title);
         }
-
-        return super.onOptionsItemSelected(item);
     }
 
     void reloadSettings() {
@@ -163,11 +175,28 @@ public class EditProfileActivity extends AppCompatActivity {
         String initial = currentProfile != null ? currentProfile.getName() : (pendingProfileName != null ? pendingProfileName : "");
         input.setText(initial);
         input.setSelection(initial.length());
+        input.setSingleLine(true);
+        input.setTextColor(MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOnSurface, 0xFFE3E8F1));
+        input.setHintTextColor(MaterialColors.getColor(
+                this, com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB8C1D1));
+        input.setBackgroundResource(R.drawable.bg_m3_input_field);
+        int padH = Math.round(UiHelper.dpToPx(this, 16));
+        int padV = Math.round(UiHelper.dpToPx(this, 12));
+        input.setPadding(padH, padV, padH, padV);
+        input.setMinimumHeight(Math.round(UiHelper.dpToPx(this, 48)));
 
-        new AlertDialog.Builder(this)
+        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
+        int outerH = Math.round(UiHelper.dpToPx(this, 24));
+        int outerTop = Math.round(UiHelper.dpToPx(this, 12));
+        container.setPadding(outerH, outerTop, outerH, Math.round(UiHelper.dpToPx(this, 4)));
+        container.addView(input, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.profile_manager_edit_profile_name)
-                .setView(input)
-                .setPositiveButton("OK", (dialog, which) -> {
+                .setView(container)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     String newName = input.getText().toString().trim();
                     if (newName.isEmpty()) {
                         Toast.makeText(this, R.string.profile_manager_name_cannot_be_blank, Toast.LENGTH_SHORT).show();

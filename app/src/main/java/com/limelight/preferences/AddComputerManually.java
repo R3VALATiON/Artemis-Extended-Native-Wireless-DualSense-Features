@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.Objects;
 import java.util.concurrent.LinkedBlockingQueue;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.limelight.AppView;
 import com.limelight.Game;
 import com.limelight.PcView;
@@ -22,22 +23,24 @@ import com.limelight.utils.ServerHelper;
 import com.limelight.utils.SpinnerDialog;
 import com.limelight.utils.UiHelper;
 
-import android.app.AlertDialog;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 public class AddComputerManually extends AppCompatActivity {
@@ -326,6 +329,8 @@ public class AddComputerManually extends AppCompatActivity {
 
         UiHelper.notifyNewRootView(this);
 
+        applyCardMaxWidth();
+
         this.hostText = findViewById(R.id.hostTextView);
         hostText.setImeOptions(EditorInfo.IME_ACTION_DONE);
         hostText.setOnEditorActionListener(new TextView.OnEditorActionListener() {
@@ -375,7 +380,7 @@ public class AddComputerManually extends AppCompatActivity {
                 hostName = server;
             }
 
-            AlertDialog.Builder builder = new AlertDialog.Builder(this);
+            MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this);
             builder.setTitle(R.string.pair_pc_confirm_title);
             builder.setMessage(getString(R.string.pair_pc_confirm_message, hostName));
 
@@ -389,6 +394,31 @@ public class AddComputerManually extends AppCompatActivity {
 
             AlertDialog dialog = builder.create();
             dialog.show();
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyCardMaxWidth();
+    }
+
+    private void applyCardMaxWidth() {
+        View card = findViewById(R.id.addPcCard);
+        if (card == null) {
+            return;
+        }
+        int maxWidthPx = Math.min(
+                getResources().getDimensionPixelSize(R.dimen.m3_max_content_width),
+                (int) UiHelper.dpToPx(this, 560));
+        int horizontalPaddingPx = (int) UiHelper.dpToPx(this, 40);
+        int availableWidthPx = getResources().getDisplayMetrics().widthPixels - horizontalPaddingPx;
+        ViewGroup.LayoutParams params = card.getLayoutParams();
+        if (params != null) {
+            params.width = availableWidthPx > maxWidthPx
+                    ? maxWidthPx
+                    : ViewGroup.LayoutParams.MATCH_PARENT;
+            card.setLayoutParams(params);
         }
     }
 
