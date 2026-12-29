@@ -12,8 +12,8 @@ android {
         minSdk 21
         targetSdk 34
 
-        versionName "20.2.6-personal-dev-remote-play"
-        versionCode = 58
+        versionName "30.0.0-churro"
+        versionCode = 59
         // Empty for normal builds; "native" or "bridge" for the two A/B test APKs.
         buildConfigField "String", "AB_MODE", "\"${project.findProperty('artemisAbMode') ?: ''}\""
 

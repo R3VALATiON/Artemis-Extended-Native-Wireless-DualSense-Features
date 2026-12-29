@@ -295,11 +295,19 @@ object DirectDualSenseBt {
         }
         val connected = (report[audioStatusOffset].toInt() and 0x01) != 0
         val hardwareMuted = (report[audioStatusOffset].toInt() and 0x04) != 0
-        if (!jackStateKnown || connected != headsetRoute) {
-            jackStateKnown = true
-            LimeLog.info("Direct DualSense BT jack: " +
-                if (connected) "headset connected" else "controller speaker")
-            setHeadsetRoute(context, connected)
+        // Only the auto mode lets the physical jack drive routing. Explicit
+        // usb_headset/usb_speaker/haptics_only/off choices must not be
+        // overridden by a hotplug poll; when auto returns, the next poll
+        // resynchronises because jackStateKnown was cleared.
+        if (DualSenseAudioBridge.isAutoRouting()) {
+            if (!jackStateKnown || connected != headsetRoute) {
+                jackStateKnown = true
+                LimeLog.info("Direct DualSense BT jack: " +
+                    if (connected) "headset connected" else "controller speaker")
+                setHeadsetRoute(context, connected)
+            }
+        } else {
+            jackStateKnown = false
         }
         // Hardware mute is only an additional gate. It must never clear the
         // software/user mute, especially on the first poll of a fresh stream.
@@ -384,7 +392,7 @@ object DirectDualSenseBt {
         audioReceivedWindow.incrementAndGet()
         val nowNs = SystemClock.elapsedRealtimeNanos()
         val source = if (speakerOnly) AudioSource.STANDALONE else AudioSource.COMBINED
-        var startDrain = false
+        var startDrainNs = -1L
         synchronized(audioQueueLock) {
             if (source == AudioSource.COMBINED) {
                 lastCombinedAudioAtNs = nowNs
@@ -424,7 +432,13 @@ object DirectDualSenseBt {
             if (speaker != null) speaker.copyInto(payload.speaker)
             payload.source = source
             audioQueue.addLast(payload)
-            startDrain = !audioDrainScheduled.get() && audioQueue.size >= AUDIO_START_FRAMES
+            if (!audioDrainScheduled.get() && audioQueue.size >= 1) {
+                // Wait up to one report period for the queue to reach its
+                // prefill depth, but still start draining for short haptics-only
+                // bursts that never accumulate AUDIO_START_FRAMES payloads.
+                startDrainNs = if (audioQueue.size >= AUDIO_START_FRAMES) 0L
+                    else AUDIO_REPORT_PERIOD_NS
+            }
         }
         lastNativeAudioAtNs = nowNs
         if (encodedSilence == null) {
@@ -435,7 +449,7 @@ object DirectDualSenseBt {
         }
         // Arm from actual queue depth, not elapsed wall time. Network jitter can
         // otherwise leave fewer than the intended four frames available.
-        if (startDrain) scheduleAudioDrain(0L)
+        if (startDrainNs >= 0L) scheduleAudioDrain(startDrainNs)
         return true
     }
 
@@ -715,7 +729,9 @@ object DirectDualSenseBt {
     private const val STATE_INTERVAL_IDLE_NS = 16_000_000L
     // Samsung's BluetoothHidHost accepts writes before they reach the radio. Keep
     // repeated host feedback from filling that hidden queue ahead of live audio.
-    private const val STATE_INTERVAL_DURING_AUDIO_NS = 96_000_000L
+    // Keep state reports (rumble, LEDs, triggers, jack/mic status) responsive
+    // while audio is flowing. 96 ms measurably delayed rumble/lightbar updates.
+    private const val STATE_INTERVAL_DURING_AUDIO_NS = 32_000_000L
     private const val NATIVE_AUDIO_ACTIVE_GRACE_NS = 250_000_000L
     private const val JACK_POLL_PERIOD_MS = 1_000L
 }

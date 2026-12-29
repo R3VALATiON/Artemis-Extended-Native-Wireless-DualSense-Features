@@ -244,6 +244,15 @@ Java_com_limelight_dualsense_DualSenseIsoNative_stop(JNIEnv *, jclass) {
   stop_stream();
 }
 
+// Flush queued PCM without tearing down the isochronous clock. Used when the
+// stream stops (e.g. traffic off) while the wired controller session stays
+// attached: otherwise up to 48 ms of stale audio keeps draining into the pad.
+extern "C" JNIEXPORT void JNICALL
+Java_com_limelight_dualsense_DualSenseIsoNative_clearQueue(JNIEnv *, jclass) {
+  auto lock = std::lock_guard {state_mutex};
+  pcm_queue.clear();
+}
+
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_limelight_dualsense_DualSenseIsoNative_diagnostics(JNIEnv *env, jclass) {
   std::size_t queued_bytes;

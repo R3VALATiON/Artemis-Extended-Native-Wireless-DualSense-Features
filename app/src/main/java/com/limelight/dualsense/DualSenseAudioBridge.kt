@@ -22,7 +22,10 @@ import kotlin.math.sin
 
 /** Receives Apollo Extended's native DualSense four-channel audio stream. */
 object DualSenseAudioBridge {
-    private const val ACTION_USB_PERMISSION = "com.limelight.DUALSENSE_AUDIO_USB_PERMISSION"
+    // Must match DualSenseWiredOutput.ACTION_USB_PERMISSION: the permission
+    // request is issued through DualSenseWiredOutput, so a different action
+    // here would make this receiver dead and stall USB audio recovery.
+    private const val ACTION_USB_PERMISSION = "com.limelight.DUALSENSE_WIRED_OUTPUT_PERMISSION"
     private const val SONY_VENDOR_ID = 0x054c
     private val DUALSENSE_PRODUCT_IDS = setOf(0x0ce6, 0x0df2)
     private const val USB_AUDIO_STREAMING_SUBCLASS = 0x02
@@ -122,9 +125,14 @@ object DualSenseAudioBridge {
         controllerVolume = selectedVolume.coerceIn(0, 100)
     }
 
+    /** True only when the physical jack state should drive routing (auto mode). */
+    @JvmStatic fun isAutoRouting(): Boolean = mode == "auto"
+
     /** Route the main stream exclusively to a directly-connected DualSense jack. */
     @JvmStatic @Synchronized fun routeStandardStreamAudio(pcm: ShortArray, channels: Int): Boolean {
-        if (!initialized || channels <= 0 || !DirectDualSenseBt.isHeadsetRoute()) {
+        val directHeadsetActive = initialized && (mode == "auto" || mode == "haptics_only") &&
+            DirectDualSenseBt.isHeadsetRoute() && DirectDualSenseBt.isDirectHidConnected(appContext)
+        if (!directHeadsetActive || channels <= 0) {
             if (standardStreamRoutedToHeadset) {
                 standardStreamRoutedToHeadset = false
                 LimeLog.info("Main stream audio returned to Android AudioTrack")
@@ -140,23 +148,33 @@ object DualSenseAudioBridge {
 
         var sourceFrame = 0
         val sourceFrames = pcm.size / channels
+        var claimed = false
         while (sourceFrame < sourceFrames) {
-            val left = pcm[sourceFrame * channels]
-            val right = if (channels > 1) pcm[sourceFrame * channels + 1] else left
+            val base = sourceFrame * channels
+            var left = pcm[base].toInt()
+            var right = if (channels > 1) pcm[base + 1].toInt() else left
+            // Fold the center channel into stereo for 5.1/7.1 sources so
+            // dialogue is not lost when only front L/R are copied.
+            if (channels >= 6) {
+                val center = pcm[base + 2].toInt()
+                left = (left + center * 707 / 1000).coerceIn(-32768, 32767)
+                right = (right + center * 707 / 1000).coerceIn(-32768, 32767)
+            }
             headsetStreamPcm[headsetStreamPcmPosition++] = left.toByte()
-            headsetStreamPcm[headsetStreamPcmPosition++] = (left.toInt() shr 8).toByte()
+            headsetStreamPcm[headsetStreamPcmPosition++] = (left shr 8).toByte()
             headsetStreamPcm[headsetStreamPcmPosition++] = right.toByte()
-            headsetStreamPcm[headsetStreamPcmPosition++] = (right.toInt() shr 8).toByte()
+            headsetStreamPcm[headsetStreamPcmPosition++] = (right shr 8).toByte()
             sourceFrame++
             if (headsetStreamPcmPosition == headsetStreamPcm.size) {
                 val encoded = DualSenseBtAudioNative.encodeSpeaker(headsetStreamPcm)
                 if (encoded != null) {
+                    claimed = true
                     headsetStreamOpus = encoded
                     // Normally Apollo's native controller stream supplies the
                     // 10.67 ms report clock and haptics. Fall back to our own
                     // silent-haptics carrier when that endpoint is absent.
                     if (SystemClock.elapsedRealtime() - lastNativeBtReportAtMs > 50L) {
-                        DirectDualSenseBt.sendNativeAudio(appContext, ByteArray(64), encoded, true)
+                        claimed = DirectDualSenseBt.sendNativeAudio(appContext, ByteArray(64), encoded, true)
                     }
                 } else {
                     btSpeakerEncodeFailures++
@@ -164,7 +182,13 @@ object DualSenseAudioBridge {
                 headsetStreamPcmPosition = 0
             }
         }
-        return true
+        if (!claimed) {
+            // Never swallow Android's standard audio unless a carrier was
+            // actually produced/sent for this block.
+            standardStreamRoutedToHeadset = false
+            headsetStreamPcmPosition = 0
+        }
+        return claimed
     }
 
     @JvmStatic fun initialize(context: Context) {
@@ -258,8 +282,9 @@ object DualSenseAudioBridge {
         // haptics and standard rumble remain available without this switch.
         val bluetoothHapticsOptIn = PreferenceManager.getDefaultSharedPreferences(appContext)
             .getBoolean("dualsense_bluetooth_haptics_experimental", false)
-        if (bluetoothHapticsOptIn && (mode == "auto" || mode == "haptics_only" ||
-            (!DualSenseBridge.controllerConnected && DirectDualSenseBt.isConnected(appContext)))) {
+        // Explicit USB speaker/headset modes own the audio route and must not
+        // fall through to direct Bluetooth on USB failure.
+        if (bluetoothHapticsOptIn && (mode == "auto" || mode == "haptics_only")) {
             btNativeResampler.pushFourChannelPcm(volumeAdjustedPcm, frameCount,
                 includeSpeaker = mode != "haptics_only")
             val now = SystemClock.elapsedRealtime()
@@ -378,6 +403,16 @@ object DualSenseAudioBridge {
         val endpoint = (0 until target.endpointCount).map { target.getEndpoint(it) }.firstOrNull {
             it.direction == UsbConstants.USB_DIR_OUT &&
                     it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC
+        }?.let { first ->
+            // Match the selection rule in findAudioTarget: use the OUT
+            // isochronous endpoint with the largest packet capacity on the
+            // chosen alternate, not merely the first one listed.
+            (0 until target.endpointCount).map { target.getEndpoint(it) }
+                .filter {
+                    it.direction == UsbConstants.USB_DIR_OUT &&
+                        it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC
+                }
+                .maxByOrNull { it.maxPacketSize } ?: first
         } ?: run {
             connection.releaseInterface(target)
             connection.close()
@@ -457,9 +492,13 @@ object DualSenseAudioBridge {
     @JvmStatic @Synchronized fun stop() {
         networkAllowed = false
         streamActive = false
+        headsetStreamOpus = null
+        headsetStreamPcmPosition = 0
+        standardStreamRoutedToHeadset = false
         // The physical wired controller needs a continuous four-channel ISO
         // clock even between host audio packets and between stream sessions.
         if (!wiredControllerActive) closeUsbRoute()
+        else if (usbRouteActive) DualSenseIsoNative.clearQueue()
         btNativeResampler.stop()
         DualSenseBridge.stopNativeBluetoothHaptics()
         DirectDualSenseBt.stopNativeAudio(appContext)
@@ -520,7 +559,11 @@ object DualSenseAudioBridge {
                 }
                 speakerPosition += 4
                 if (speakerPosition == speakerPcm.size) {
-                    val speakerIsSilent = speakerPcm.all { it == 0.toByte() }
+                    // A haptics-only source deliberately fills the speaker
+                    // lanes with zeros; only treat the frame as silent when
+                    // both the speaker and the haptic waveform are zero.
+                    val speakerIsSilent = speakerPcm.all { it == 0.toByte() } &&
+                        report.all { it == 0.toByte() }
                     if (!DualSenseBridge.controllerConnected) {
                         if (speakerIsSilent) {
                             directSilentSpeakerFrames++
@@ -649,6 +692,7 @@ object DualSenseAudioBridge {
 object DualSenseIsoNative {
     @JvmStatic external fun start(fd: Int, interfaceNumber: Int, alternateSetting: Int, endpoint: Int): Int
     @JvmStatic external fun push(pcm: ByteArray): Int
+    @JvmStatic external fun clearQueue()
     @JvmStatic external fun stop()
     @JvmStatic external fun diagnostics(): LongArray
 }
