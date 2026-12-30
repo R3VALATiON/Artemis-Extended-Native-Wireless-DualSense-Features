@@ -5,6 +5,7 @@ import java.io.StringReader;
 import java.util.HashSet;
 import java.util.List;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton;
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
@@ -37,18 +38,13 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
-import android.view.ContextMenu;
-import android.view.Menu;
-import android.view.MenuItem;
 import android.view.View;
-import android.view.ContextMenu.ContextMenuInfo;
 import android.widget.AbsListView;
 import android.widget.AdapterView;
 import android.widget.AdapterView.OnItemClickListener;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.widget.AdapterView.AdapterContextMenuInfo;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -459,72 +455,93 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         }
     }
 
-    @Override
-    public void onCreateContextMenu(ContextMenu menu, View v, ContextMenuInfo menuInfo) {
-        super.onCreateContextMenu(menu, v, menuInfo);
+    /**
+     * Shows the actions for an app as a Material 3 list dialog.
+     * Long-pressing a grid entry (or tapping it while a session is running) calls this
+     * instead of the legacy framework context menu.
+     */
+    private void showAppContextMenu(int position, View targetView) {
+        final AppObject selectedApp = (AppObject) appGridAdapter.getItem(position);
+        if (selectedApp == null) {
+            return;
+        }
 
-        AdapterContextMenuInfo info = (AdapterContextMenuInfo) menuInfo;
-        AppObject selectedApp = (AppObject) appGridAdapter.getItem(info.position);
-
-        menu.setHeaderTitle(selectedApp.app.getAppName());
+        final String headerTitle = selectedApp.app.getAppName();
+        final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        final java.util.ArrayList<Integer> ids = new java.util.ArrayList<>();
 
         if (lastRunningAppId == 0) {
             if (prefConfig.useVirtualDisplay) {
-                menu.add(Menu.NONE, START_OR_RESUME_ID, 1, getResources().getString(R.string.applist_menu_start_primarydisplay));
+                labels.add(getResources().getString(R.string.applist_menu_start_primarydisplay));
+                ids.add(START_OR_RESUME_ID);
             } else {
-                menu.add(Menu.NONE, START_WITH_VDISPLAY, 1, getResources().getString(R.string.applist_menu_start_vdisplay));
+                labels.add(getResources().getString(R.string.applist_menu_start_vdisplay));
+                ids.add(START_WITH_VDISPLAY);
             }
         } else {
             if (lastRunningAppId == selectedApp.app.getAppId()) {
-                menu.add(Menu.NONE, START_OR_RESUME_ID, 1, getResources().getString(R.string.applist_menu_resume));
-                menu.add(Menu.NONE, QUIT_ID, 2, getResources().getString(R.string.applist_menu_quit));
+                labels.add(getResources().getString(R.string.applist_menu_resume));
+                ids.add(START_OR_RESUME_ID);
+                labels.add(getResources().getString(R.string.applist_menu_quit));
+                ids.add(QUIT_ID);
             }
             else {
                 if (prefConfig.useVirtualDisplay) {
-                    menu.add(Menu.NONE, START_WITH_QUIT_VDISPLAY, 1, getResources().getString(R.string.applist_menu_quit_and_start));
-                    menu.add(Menu.NONE, START_WITH_QUIT, 2, getResources().getString(R.string.applist_menu_quit_and_start_primarydisplay));
+                    labels.add(getResources().getString(R.string.applist_menu_quit_and_start));
+                    ids.add(START_WITH_QUIT_VDISPLAY);
+                    labels.add(getResources().getString(R.string.applist_menu_quit_and_start_primarydisplay));
+                    ids.add(START_WITH_QUIT);
                 } else{
-                    menu.add(Menu.NONE, START_WITH_QUIT, 1, getResources().getString(R.string.applist_menu_quit_and_start));
-                    menu.add(Menu.NONE, START_WITH_QUIT_VDISPLAY, 2, getResources().getString(R.string.applist_menu_quit_and_start_vdisplay));
+                    labels.add(getResources().getString(R.string.applist_menu_quit_and_start));
+                    ids.add(START_WITH_QUIT);
+                    labels.add(getResources().getString(R.string.applist_menu_quit_and_start_vdisplay));
+                    ids.add(START_WITH_QUIT_VDISPLAY);
                 }
             }
         }
 
-        // Only show the hide checkbox if this is not the currently running app or it's already hidden
+        // Only show the hide/unhide action if this is not the currently running app or it's already hidden
         if (lastRunningAppId != selectedApp.app.getAppId() || selectedApp.isHidden) {
-            MenuItem hideAppItem = menu.add(Menu.NONE, HIDE_APP_ID, 3, getResources().getString(R.string.applist_menu_hide_app));
-            hideAppItem.setCheckable(true);
-            hideAppItem.setChecked(selectedApp.isHidden);
+            labels.add(getResources().getString(selectedApp.isHidden ?
+                    R.string.applist_menu_unhide_app : R.string.applist_menu_hide_app));
+            ids.add(HIDE_APP_ID);
         }
 
-        menu.add(Menu.NONE, VIEW_DETAILS_ID, 4, getResources().getString(R.string.applist_menu_details));
+        labels.add(getResources().getString(R.string.applist_menu_details));
+        ids.add(VIEW_DETAILS_ID);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             // Only add an option to create shortcut if box art is loaded
             // and when we're in grid-mode (not list-mode).
-            ImageView appImageView = info.targetView.findViewById(R.id.grid_image);
+            ImageView appImageView = targetView.findViewById(R.id.grid_image);
             if (appImageView != null) {
                 // We have a grid ImageView, so we must be in grid-mode
-                BitmapDrawable drawable = (BitmapDrawable)appImageView.getDrawable();
-                if (drawable != null && drawable.getBitmap() != null) {
+                android.graphics.drawable.Drawable drawable = appImageView.getDrawable();
+                if (drawable instanceof BitmapDrawable && ((BitmapDrawable) drawable).getBitmap() != null) {
                     // We have a bitmap loaded too
-                    menu.add(Menu.NONE, CREATE_SHORTCUT_ID, 5, getResources().getString(R.string.applist_menu_scut));
+                    labels.add(getResources().getString(R.string.applist_menu_scut));
+                    ids.add(CREATE_SHORTCUT_ID);
                 }
             }
         }
 
-        menu.add(Menu.NONE, EXPORT_LAUNCHER_FILE_ID, 6, getResources().getString(R.string.applist_menu_export_launcher));
+        labels.add(getResources().getString(R.string.applist_menu_export_launcher));
+        ids.add(EXPORT_LAUNCHER_FILE_ID);
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(headerTitle)
+                .setItems(labels.toArray(new CharSequence[0]),
+                        (dialog, which) -> handleAppContextAction(
+                                ids.get(which), position, selectedApp.isHidden, targetView))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
-    @Override
-    public void onContextMenuClosed(Menu menu) {
-    }
-
-    @Override
-    public boolean onContextItemSelected(MenuItem item) {
-        AdapterContextMenuInfo info = (AdapterContextMenuInfo) item.getMenuInfo();
-        final AppObject app = (AppObject) appGridAdapter.getItem(info.position);
-        int itemId = item.getItemId();
+    private void handleAppContextAction(int itemId, int position, boolean wasHidden, View targetView) {
+        final AppObject app = (AppObject) appGridAdapter.getItem(position);
+        if (app == null) {
+            return;
+        }
         switch (itemId) {
             case START_WITH_QUIT:
             case START_WITH_QUIT_VDISPLAY: {
@@ -550,7 +567,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                         }
                     }, null);
                 }
-                return true;
+                return;
             }
 
             case START_OR_RESUME_ID:
@@ -568,7 +585,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                 } else {
                     ServerHelper.doStart(AppView.this, app.app, computer, managerBinder, withVDiaplay, false);
                 }
-                return true;
+                return;
             }
 
             case QUIT_ID: {
@@ -590,16 +607,16 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                                 });
                     }
                 }, null);
-                return true;
+                return;
             }
 
             case VIEW_DETAILS_ID: {
                 Dialog.displayDialog(AppView.this, getResources().getString(R.string.title_details), app.app.toString(), false);
-                return true;
+                return;
             }
 
             case HIDE_APP_ID: {
-                if (item.isChecked()) {
+                if (wasHidden) {
                     // Transitioning hidden to shown
                     hiddenAppIds.remove(app.app.getAppId());
                 } else {
@@ -607,16 +624,16 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                     hiddenAppIds.add(app.app.getAppId());
                 }
                 updateHiddenApps(false);
-                return true;
+                return;
             }
 
             case CREATE_SHORTCUT_ID: {
-                ImageView appImageView = info.targetView.findViewById(R.id.grid_image);
+                ImageView appImageView = targetView.findViewById(R.id.grid_image);
                 Bitmap appBits = ((BitmapDrawable) appImageView.getDrawable()).getBitmap();
                 if (!shortcutHelper.createPinnedGameShortcut(computer, app.app, appBits)) {
                     Toast.makeText(AppView.this, getResources().getString(R.string.unable_to_pin_shortcut), Toast.LENGTH_LONG).show();
                 }
-                return true;
+                return;
             }
 
             case EXPORT_LAUNCHER_FILE_ID: {
@@ -633,11 +650,11 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                 } else {
                     shortcutHelper.exportLauncherFile(computer, app.app);
                 }
-                return true;
+                return;
             }
 
             default: {
-                return super.onContextItemSelected(item);
+                return;
             }
         }
     }
@@ -774,7 +791,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                     if (prefConfig.resumeWithoutConfirm && lastRunningAppId == app.app.getAppId()) {
                         ServerHelper.doStart(AppView.this, app.app, computer, managerBinder, prefConfig.useVirtualDisplay, false);
                     } else {
-                        openContextMenu(arg1);
+                        showAppContextMenu(pos, arg1);
                     }
                 } else {
                     if (prefConfig.useVirtualDisplay && !(computer.vDisplaySupported && computer.vDisplayDriverReady)) {
@@ -790,8 +807,14 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                 }
             }
         });
+        listView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                showAppContextMenu(position, view);
+                return true;
+            }
+        });
         UiHelper.applyStatusBarPadding(listView);
-        registerForContextMenu(listView);
         listView.requestFocus();
     }
 
