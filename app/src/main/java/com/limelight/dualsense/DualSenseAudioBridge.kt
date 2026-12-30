@@ -15,6 +15,8 @@ import android.os.SystemClock
 import androidx.preference.PreferenceManager
 import com.limelight.LimeLog
 import com.limelight.binding.input.driver.DualSenseController
+import com.limelight.dualsense.usb.DualSenseUsbRouteSelector
+import com.limelight.dualsense.usb.DualSenseWiredOutput
 import com.limelight.profiles.ProfilesManager
 import kotlin.math.PI
 import kotlin.math.cos

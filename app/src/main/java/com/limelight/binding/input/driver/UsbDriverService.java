@@ -20,7 +20,7 @@ import android.widget.Toast;
 import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.preferences.PreferenceConfiguration;
-import com.limelight.dualsense.DualSenseWiredOutput;
+import com.limelight.dualsense.usb.DualSenseWiredOutput;
 
 import java.io.File;
 import java.util.ArrayList;

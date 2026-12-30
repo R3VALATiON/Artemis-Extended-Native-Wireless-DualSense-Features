@@ -45,7 +45,8 @@ import com.limelight.dualsense.DualSenseBridge;
 import com.limelight.dualsense.DualSenseBridgeCompanion;
 import com.limelight.dualsense.DualSenseAudioBridge;
 import com.limelight.dualsense.DualSenseBluetoothMicrophoneTest;
-import com.limelight.dualsense.DualSenseWiredOutput;
+import com.limelight.dualsense.usb.DualSenseHapticsTransports;
+import com.limelight.dualsense.usb.DualSenseWiredOutput;
 import com.limelight.dualsense.DirectDualSenseBt;
 import com.limelight.dualsense.DirectDualSenseBtLocalHaptics;
 import com.limelight.dualsense.DirectDualSenseBtTriggerTest;
@@ -263,7 +264,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout wiredStateRow = horizontal();
         wiredStateRow.setGravity(Gravity.CENTER_VERTICAL);
         wiredStateRow.setPadding(0, dp(8), 0, dp(2));
-        TextView wiredControllerIcon = text("🎮", 30, colorOnSurface);
+        TextView wiredControllerIcon = text("ðŸŽ®", 30, colorOnSurface);
         wiredControllerIcon.setGravity(Gravity.CENTER);
         wiredStateRow.addView(wiredControllerIcon, new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout wiredStateTexts = vertical();
@@ -386,7 +387,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout directBtStateRow = horizontal();
         directBtStateRow.setGravity(Gravity.CENTER_VERTICAL);
         directBtStateRow.setPadding(0, dp(8), 0, dp(2));
-        TextView directBtIcon = text("🎮", 30, colorOnSurface);
+        TextView directBtIcon = text("ðŸŽ®", 30, colorOnSurface);
         directBtIcon.setGravity(Gravity.CENTER);
         directBtStateRow.addView(directBtIcon, new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout directBtTexts = vertical();
@@ -469,7 +470,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         LinearLayout connection = card();
         LinearLayout stateRow = horizontal();
         stateRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView controllerIcon = text("🎮", 30, colorOnSurface);
+        TextView controllerIcon = text("ðŸŽ®", 30, colorOnSurface);
         controllerIcon.setGravity(Gravity.CENTER);
         stateRow.addView(controllerIcon, new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout stateTexts = vertical();
@@ -525,9 +526,9 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
 
         String[] hciProfiles = {
                 "Auto (recommended)",
-                "Profile 1 · Generic HCI",
-                "Profile 2 · CSR HCI (0A12:0001)",
-                "Profile 3 · Realtek HCI (0BDA:A760)"
+                "Profile 1 Â· Generic HCI",
+                "Profile 2 Â· CSR HCI (0A12:0001)",
+                "Profile 3 Â· Realtek HCI (0BDA:A760)"
         };
         Spinner hciProfile = spinner(hciProfiles);
         int requestedProfile = DualSenseBridge.requestedHciProfile();
@@ -792,7 +793,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             LinearLayout row = card();
             LinearLayout top = horizontal();
             top.setGravity(Gravity.CENTER_VERTICAL);
-            TextView icon = text("🎮", 23, colorOnSurface);
+            TextView icon = text("ðŸŽ®", 23, colorOnSurface);
             top.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
             LinearLayout labels = vertical();
             TextView name = text(device.getName(), 16, colorOnSurface);
@@ -802,7 +803,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             top.addView(labels, weighted());
             row.addView(top);
             String detail = device.getState() +
-                    (device.getRssi() != null ? "  •  Signal " + device.getRssi() + " dBm" : "");
+                    (device.getRssi() != null ? "  â€¢  Signal " + device.getRssi() + " dBm" : "");
             TextView deviceState = text(detail, 13, colorTextSecondary);
             deviceState.setPadding(dp(42), dp(5), 0, 0);
             row.addView(deviceState);
@@ -1198,7 +1199,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
     private void setWiredCompanionTriggerTest(boolean enabled) {
         if (!enabled) {
             if (DualSenseBridgeCompanion.resetAdaptiveTriggers(getApplicationContext())) {
-                wiredInputStatus.setText("Adaptive trigger test off — resetting...");
+                wiredInputStatus.setText("Adaptive trigger test off â€” resetting...");
                 mainHandler.postDelayed(() -> {
                     wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
                     refresh();
@@ -1214,7 +1215,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         // of 70%, and force of 80%. Mode/target are the user-facing controls.
         if (DualSenseBridgeCompanion.applyCustomAdaptiveTriggerEffect(
                 getApplicationContext(), mode, target, 25, 70, 80)) {
-            wiredInputStatus.setText("Adaptive trigger test on — applying effect...");
+            wiredInputStatus.setText("Adaptive trigger test on â€” applying effect...");
             mainHandler.postDelayed(() -> {
                 wiredInputStatus.setText(DualSenseBridgeCompanion.getLastResult());
                 refresh();
@@ -1338,9 +1339,12 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         UsbManager manager = (UsbManager) getSystemService(Context.USB_SERVICE);
         List<UsbDevice> bridges = findWiredUsbBridges();
         StringBuilder out = new StringBuilder();
-        out.append("Wired USB diagnostics · ")
+        out.append("Wired USB diagnostics Â· ")
                 .append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                         .format(new java.util.Date())).append('\n');
+        out.append("\n== Controller feedback transports ==\n")
+                .append(DualSenseHapticsTransports.diagnosticsRows(
+                        bridges.isEmpty() ? null : bridges.get(0))).append('\n');
         out.append("Android USB host enumerated matching DualSense devices: ")
                 .append(bridges.size()).append('\n');
         if (manager != null) {
@@ -1348,7 +1352,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         }
         for (UsbDevice device : bridges) {
             out.append('\n').append(device.getProductName() != null ? device.getProductName() : "DualSense USB device")
-                    .append(" · ").append(String.format(Locale.US, "%04x:%04x",
+                    .append(" Â· ").append(String.format(Locale.US, "%04x:%04x",
                             device.getVendorId(), device.getProductId())).append('\n');
             out.append("  node: ").append(device.getDeviceName()).append('\n');
             out.append("  permission: ")
@@ -1370,8 +1374,8 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         if (DualSenseController.hasActiveController()) {
             out.append("\nRaw USB driver: ACTIVE\n")
                     .append("Input packets: ").append(DualSenseController.getActiveInputPacketCount())
-                    .append(" · input age ").append(Math.max(0, DualSenseController.getActiveInputAgeMs()))
-                    .append(" ms · read errors ").append(DualSenseController.getActiveInputReadErrors()).append('\n');
+                    .append(" Â· input age ").append(Math.max(0, DualSenseController.getActiveInputAgeMs()))
+                    .append(" ms Â· read errors ").append(DualSenseController.getActiveInputReadErrors()).append('\n');
         } else {
             out.append("\nRaw USB driver: inactive (Android input device owns HID until a stream claims it)\n");
         }
@@ -1439,18 +1443,18 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
             if (!permitted) missingPermission = true;
             if (details.length() > 0) details.append('\n');
             details.append(device.getProductName() != null ? device.getProductName() : "DualSense-compatible USB adapter")
-                    .append(" · ").append(String.format(Locale.US, "%04x:%04x",
+                    .append(" Â· ").append(String.format(Locale.US, "%04x:%04x",
                             device.getVendorId(), device.getProductId()))
                     .append('\n').append(permitted ? "USB access granted" : "USB permission needed")
-                    .append(" · ").append(device.getInterfaceCount()).append(" interfaces");
+                    .append(" Â· ").append(device.getInterfaceCount()).append(" interfaces");
         }
         if (active) {
             wiredStatusTitle.setText("DualSense connected via USB");
             wiredStatusTitle.setTextColor(colorConnected);
-            details.append("\nRaw HID active · input age ")
+            details.append("\nRaw HID active Â· input age ")
                     .append(Math.max(0, DualSenseController.getActiveInputAgeMs()))
-                    .append(" ms · packets ").append(DualSenseController.getActiveInputPacketCount())
-                    .append(" · errors ").append(DualSenseController.getActiveInputReadErrors());
+                    .append(" ms Â· packets ").append(DualSenseController.getActiveInputPacketCount())
+                    .append(" Â· errors ").append(DualSenseController.getActiveInputReadErrors());
             int percent = DualSenseController.getActiveBatteryPercent();
             if (percent >= 0) {
                 wiredBatteryView.setVisibility(View.VISIBLE);
@@ -1466,7 +1470,7 @@ public class DualSenseBridgeActivity extends AppCompatActivity {
         } else {
             wiredStatusTitle.setText("DualSense wired USB connected");
             wiredStatusTitle.setTextColor(colorConnected);
-            details.append("\nAndroid input ready · raw HID starts when a stream claims it");
+            details.append("\nAndroid input ready Â· raw HID starts when a stream claims it");
             wiredBatteryView.setVisibility(View.GONE);
         }
         usbBridgeStatus.setText(details.toString());

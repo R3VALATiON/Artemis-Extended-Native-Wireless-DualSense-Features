@@ -8,7 +8,7 @@ import android.hardware.usb.UsbInterface;
 import android.os.SystemClock;
 
 import com.limelight.LimeLog;
-import com.limelight.dualsense.DualSenseWiredOutput;
+import com.limelight.dualsense.usb.DualSenseWiredOutput;
 import com.limelight.dualsense.DualSenseAudioBridge;
 import com.limelight.dualsense.DualSenseMicrophoneBridge;
 import com.limelight.Game;

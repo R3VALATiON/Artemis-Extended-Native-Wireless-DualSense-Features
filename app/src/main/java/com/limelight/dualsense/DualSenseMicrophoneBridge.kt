@@ -12,6 +12,7 @@ import com.limelight.LimeLog
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ArrayBlockingQueue
+import com.limelight.dualsense.usb.DualSenseWiredOutput
 
 /**
  * Captures either the Android device microphone or the USB DualSense audio input,

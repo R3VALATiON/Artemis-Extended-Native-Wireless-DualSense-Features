@@ -1,4 +1,4 @@
-package com.limelight.dualsense
+package com.limelight.dualsense.usb
 
 /**
  * Picks the USB device that receives the app's DualSense routes when more than one

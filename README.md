@@ -52,6 +52,12 @@ Supports end-to-end DualSense features alongside [Apollo Extended](https://githu
 
 **Features across supported modes:** adaptive triggers, full-band/native HD haptics & classic rumble, RGB lightbar & player LEDs, multi-touch touchpad, gyro/motion, controller speaker/headset-jack routing with auto-fallback, and global mute-button gating with in-stream status feedback.
 
+### DualSense haptics protocol reference & the public-API USB path
+
+For developers who want to understand or reimplement what this app sends, [`docs/DUALSENSE_HAPTICS_PROTOCOL.md`](docs/DUALSENSE_HAPTICS_PROTOCOL.md) documents the actual wired USB HID feedback report layout, the four-channel USB audio path, the DS5_Bridge vendor protocol, the experimental direct-Bluetooth HID reports, resampling/cadence details, test vectors from our unit tests, the Android API capability matrix and the known gaps.
+
+The wired USB haptics code lives in its own `com.limelight.dualsense.usb` package and uses only documented Android USB APIs (`UsbManager`, `UsbDeviceConnection`, standard HID class requests and the Linux `usbfs` isochronous path for the native audio stream). It exposes the `DualSenseHapticsTransport` description and `DualSenseUsbCapabilityDetector`, and the wired diagnostics panel lists its capabilities as **USB (public API)**. Direct Bluetooth haptics stays opt-in and experimental because it needs the hidden `BluetoothHidHost` profile proxy; diagnostics label it **Bluetooth HID (experimental, hidden API)**.
+
 ## Settings, Controls & Streaming Features
 
 - **Bridge Settings UI:** grouped outlined panels with Android-native switches, compact `Effect`/`Apply to` dropdowns, live sticks/triggers/buttons readout, exclusive controller capture while tests are active, and automatic test reset on leaving settings.

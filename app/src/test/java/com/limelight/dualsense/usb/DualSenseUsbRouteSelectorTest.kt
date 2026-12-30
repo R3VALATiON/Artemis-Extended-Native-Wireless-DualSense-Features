@@ -1,4 +1,4 @@
-package com.limelight.dualsense
+package com.limelight.dualsense.usb
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

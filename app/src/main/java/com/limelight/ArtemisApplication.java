@@ -14,7 +14,7 @@ import com.limelight.dualsense.AbTestMode;
 import com.limelight.dualsense.DirectDualSenseBt;
 import com.limelight.dualsense.DualSenseAudioBridge;
 import com.limelight.dualsense.DualSenseBridge;
-import com.limelight.dualsense.DualSenseWiredOutput;
+import com.limelight.dualsense.usb.DualSenseWiredOutput;
 import com.limelight.profiles.ProfilesManager;
 import com.limelight.utils.ExternalDisplayControlActivity;
 

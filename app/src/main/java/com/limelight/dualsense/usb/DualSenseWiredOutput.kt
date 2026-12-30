@@ -1,4 +1,4 @@
-package com.limelight.dualsense
+package com.limelight.dualsense.usb
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -16,6 +16,7 @@ import com.example.usbbtonandroid.DualSenseOutputConfig
 import com.example.usbbtonandroid.DualSenseRumbleProtocol
 import com.limelight.LimeLog
 import com.limelight.binding.input.driver.DualSenseController
+import com.limelight.dualsense.BridgeFeatureFlags
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
