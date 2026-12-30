@@ -38,6 +38,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.widget.NestedScrollView;
 
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
@@ -1442,7 +1443,27 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         scroller.addView(sheet, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
         dialog.setContentView(scroller);
+        dialog.setOnShowListener(d -> expandConsoleSheet(dialog));
         dialog.show();
+        expandConsoleSheet(dialog);
+    }
+
+    /**
+     * Material's BottomSheetDialog only moves a hidden sheet back to COLLAPSED, and a sheet
+     * created while the window is settling can stay at its peek height. Drive it to EXPANDED
+     * explicitly on every show (and again after the first layout) so it always slides fully up
+     * on its own and the user never has to swipe it open.
+     */
+    private static void expandConsoleSheet(@NonNull BottomSheetDialog dialog)
+    {
+        View bottomSheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (bottomSheet != null)
+        {
+            BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(bottomSheet);
+            behavior.setSkipCollapsed(true);
+            behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+            bottomSheet.post(() -> behavior.setState(BottomSheetBehavior.STATE_EXPANDED));
+        }
     }
 
     private void addSheetStatusRow(@NonNull LinearLayout parent, @NonNull String label, @NonNull String value)
