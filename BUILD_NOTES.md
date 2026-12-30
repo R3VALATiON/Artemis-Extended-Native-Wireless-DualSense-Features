@@ -21,7 +21,7 @@ Every workflow run, downloaded artifact and build notice is labelled **Personal 
 
 ## Current validation (v31.0.0)
 
-- Unit tests (`testNonRoot_gameDebugUnitTest`): **89 run, 85 passed**. The 4 failures are the pre-existing Robolectric baseline (`LayoutInflationTest` 1/1, `ProfilesNavigationTest` 2/3, `StartupTest` 1/11) — no new failures.
+- Unit tests (`testNonRoot_gameDebugUnitTest`): at the tag, **89 run, 85 passed**; the 4 failures were the stale Robolectric tests (`LayoutInflationTest` 1/1, `ProfilesNavigationTest` 2/3, `StartupTest` 1/11). Follow-up test-only commit `6f003c75` (after the tag; APK unchanged) repaired them to match the current Material 3 UI: **89 run, 89 passed, 0 failures** (log: `artemis-context/audit/wp-android-unit-tests-green-2026-12-30.md`).
 - Galaxy Tab S6 SM-T860 (Android 13, `arm64-v8a`, tablet muted while testing) — end-to-end run of the same sheet code as this tag:
   - Sign-in: **Sign in with Browser (Passkey Ready)** → owner completed PSN sign-in with a passkey in the browser Custom Tab → toolbar ✓ captured the redirect → tokens exchanged, 2 consoles enumerated (Steve's PS5, Jimmy's PS5), LAN discovery matched 2 consoles.
   - Chooser: tapped Steve's PS5 → bottom sheet opened fully expanded on its own: `192.168.2.242 · found on your Wi-Fi`, pairing `Automatic over PSN · no code needed`.
