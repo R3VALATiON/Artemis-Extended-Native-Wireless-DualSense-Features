@@ -14,6 +14,7 @@ import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.ControllerKbmMapper;
 import com.limelight.binding.input.GameInputDevice;
 import com.limelight.binding.input.KeyboardTranslator;
+import com.limelight.binding.input.TabletTrackpadAxisFix;
 import com.limelight.binding.input.capture.InputCaptureManager;
 import com.limelight.binding.input.capture.InputCaptureProvider;
 import com.limelight.binding.input.touch.AbsoluteTouchContext;
@@ -153,6 +154,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     public static Game instance;
 
     private int lastButtonState = 0;
+    // The Galaxy Tab S6 Wi-Fi reports its Book Cover Keyboard touchpad rotated clockwise.
+    private final boolean isAffectedTablet =
+            TabletTrackpadAxisFix.isAffectedTablet(Build.MODEL, Build.DEVICE);
 
     // Only 2 touches are supported
     private final TouchContext[] touchContextMap = new TouchContext[2];
@@ -3348,9 +3352,23 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 // dealing with a stylus without hover support, our position might be
                 // significantly different than before.
                 if (inputCaptureProvider.eventHasRelativeMouseAxes(event)) {
-                    // Send the deltas straight from the motion event
-                    short deltaX = (short)inputCaptureProvider.getRelativeAxisX(event);
-                    short deltaY = (short)inputCaptureProvider.getRelativeAxisY(event);
+                    float rawDeltaX = inputCaptureProvider.getRelativeAxisX(event);
+                    float rawDeltaY = inputCaptureProvider.getRelativeAxisY(event);
+
+                    // The Book Cover Keyboard touchpad on the Galaxy Tab S6 Wi-Fi sends its
+                    // relative axes rotated 90 degrees clockwise. Undo that before forwarding.
+                    // Only the tablet's touchpad is affected; mice, pens and other devices keep
+                    // their native axes. SOURCE_TOUCHPAD is also used by the DualSense path
+                    // above, which is handled before reaching relative pointer motion here.
+                    if (isAffectedTablet && eventSource == InputDevice.SOURCE_TOUCHPAD) {
+                        float correctedDeltaX = TabletTrackpadAxisFix.pointerDeltaX(rawDeltaX, rawDeltaY);
+                        float correctedDeltaY = TabletTrackpadAxisFix.pointerDeltaY(rawDeltaX, rawDeltaY);
+                        rawDeltaX = correctedDeltaX;
+                        rawDeltaY = correctedDeltaY;
+                    }
+
+                    short deltaX = (short)rawDeltaX;
+                    short deltaY = (short)rawDeltaY;
 
                     if (deltaX != 0 || deltaY != 0) {
                         if (prefConfig.absoluteMouseMode) {
