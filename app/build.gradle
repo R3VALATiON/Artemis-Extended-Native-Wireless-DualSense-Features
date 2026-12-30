@@ -175,6 +175,11 @@ android {
 
     testOptions {
         unitTests.includeAndroidResources = true
+        unitTests.all {
+            // Robolectric runs TLS via Conscrypt, which reflects into java.net; JDK 17+ needs
+            // this open for the in-process HTTPS server used by PinnedServerInfoTest.
+            jvmArgs '--add-opens=java.base/java.net=ALL-UNNAMED'
+        }
     }
 }
 

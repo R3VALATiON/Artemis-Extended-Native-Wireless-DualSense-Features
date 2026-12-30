@@ -92,6 +92,78 @@ public class NvHTTP {
         this.serverCert = serverCert;
     }
 
+    // NEW-C4: once a host certificate has been pinned during pairing, that pin is authoritative.
+    // The system trust store must not be able to override it (neither to bypass a mismatching
+    // pin because the presented leaf chains to a public CA, nor to reject the pinned leaf).
+    interface PinSource {
+        X509Certificate getPinnedCertificate();
+    }
+
+    static final class PinnedTrustManager implements X509TrustManager {
+        private final X509TrustManager fallback;
+        private final PinSource pin;
+
+        PinnedTrustManager(X509TrustManager fallback, PinSource pin) {
+            this.fallback = fallback;
+            this.pin = pin;
+        }
+
+        @Override
+        public X509Certificate[] getAcceptedIssuers() {
+            X509Certificate[] issuers = fallback.getAcceptedIssuers();
+            return issuers != null ? issuers : new X509Certificate[0];
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] certs, String authType)
+                throws CertificateException {
+            fallback.checkClientTrusted(certs, authType);
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] certs, String authType)
+                throws CertificateException {
+            X509Certificate pinned = pin.getPinnedCertificate();
+            if (pinned == null) {
+                // First contact (discovery/unpaired host): use the system trust store.
+                fallback.checkServerTrusted(certs, authType);
+                return;
+            }
+            // X509Certificate.equals compares the DER encoding, so any different leaf
+            // (re-signed, rotated, or substituted by a proxy) is rejected.
+            if (certs == null || certs.length == 0 || !certs[0].equals(pinned)) {
+                throw new CertificateException("Certificate mismatch");
+            }
+        }
+    }
+
+    static final class PinnedHostnameVerifier implements HostnameVerifier {
+        private final PinSource pin;
+        private final HostnameVerifier fallback;
+
+        PinnedHostnameVerifier(PinSource pin, HostnameVerifier fallback) {
+            this.pin = pin;
+            this.fallback = fallback;
+        }
+
+        @Override
+        public boolean verify(String hostname, SSLSession session) {
+            X509Certificate pinned = pin.getPinnedCertificate();
+            if (pinned != null) {
+                // Allow any hostname if it's our pinned cert, but never fall back to the system
+                // hostname verifier for a different leaf.
+                try {
+                    Certificate[] certificates = session.getPeerCertificates();
+                    return certificates.length > 0 && certificates[0].equals(pinned);
+                } catch (SSLPeerUnverifiedException e) {
+                    return false;
+                }
+            }
+            // No pin yet: validate CA-issued certs with the default HostnameVerifier.
+            return fallback.verify(hostname, session);
+        }
+    }
+
     private static X509TrustManager getDefaultTrustManager() {
         try {
             TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
@@ -128,51 +200,15 @@ public class NvHTTP {
         };
 
         defaultTrustManager = getDefaultTrustManager();
-        trustManager = new X509TrustManager() {
-            public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-            }
-            public void checkClientTrusted(X509Certificate[] certs, String authType) {
-                throw new IllegalStateException("Should never be called");
-            }
-            public void checkServerTrusted(X509Certificate[] certs, String authType) throws CertificateException {
-                try {
-                    // Try the default trust manager first to allow pairing with certificates
-                    // that chain up to a trusted root CA. This will raise CertificateException
-                    // if the certificate is not trusted (expected for GFE's self-signed certs).
-                    defaultTrustManager.checkServerTrusted(certs, authType);
-                } catch (CertificateException e) {
-                    // Check the server certificate if we've paired to this host
-                    if (certs.length == 1 && NvHTTP.this.serverCert != null) {
-                        if (!certs[0].equals(NvHTTP.this.serverCert)) {
-                            throw new CertificateException("Certificate mismatch");
-                        }
-                    }
-                    else {
-                        // The cert chain doesn't look like a self-signed cert or we don't have
-                        // a certificate pinned, so re-throw the original validation error.
-                        throw e;
-                    }
-                }
+        PinSource pinSource = new PinSource() {
+            public X509Certificate getPinnedCertificate() {
+                return NvHTTP.this.serverCert;
             }
         };
+        trustManager = new PinnedTrustManager(defaultTrustManager, pinSource);
 
-        HostnameVerifier hv = new HostnameVerifier() {
-            public boolean verify(String hostname, SSLSession session) {
-                try {
-                    Certificate[] certificates = session.getPeerCertificates();
-                    if (certificates.length == 1 && certificates[0].equals(NvHTTP.this.serverCert)) {
-                        // Allow any hostname if it's our pinned cert
-                        return true;
-                    }
-                } catch (SSLPeerUnverifiedException e) {
-                    e.printStackTrace();
-                }
-
-                // Fall back to default HostnameVerifier for validating CA-issued certs
-                return HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session);
-            }
-        };
+        HostnameVerifier hv = new PinnedHostnameVerifier(pinSource,
+                HttpsURLConnection.getDefaultHostnameVerifier());
 
         httpClientLongConnectTimeout = new OkHttpClient.Builder()
                 .connectionPool(new ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
@@ -351,37 +387,23 @@ public class NvHTTP {
         // like there are extra request headers required to make this stuff work over HTTP.
         //
 
-        // When we have a pinned cert, use HTTPS to fetch serverinfo and fall back on cert mismatch
+        // When we have a pinned cert, use HTTPS to fetch serverinfo. Only an authenticated
+        // 401 from the host (i.e. TLS verified against the pin) may fall back to plain HTTP.
+        // A certificate mismatch must fail closed: it must not be converted into "not paired".
         if (serverCert != null) {
             try {
-                try {
-                    resp = openHttpConnectionToString(client, getHttpsUrl(likelyOnline), "serverinfo");
-                } catch (SSLHandshakeException e) {
-                    // Detect if we failed due to a server cert mismatch
-                    if (e.getCause() instanceof CertificateException) {
-                        // Jump to the GfeHttpResponseException exception handler to retry
-                        // over HTTP which will allow us to pair again to update the cert
-                        throw new HostHttpResponseException(401, "Server certificate mismatch");
-                    }
-                    else {
-                        throw e;
-                    }
-                }
-
-                // This will throw an exception if the request came back with a failure status.
-                // We want this because it will throw us into the HTTP case if the client is unpaired.
+                // getHttpsUrl() only discovers the port over HTTP when it is not known yet;
+                // the serverinfo request itself is always HTTPS once a pin exists.
+                resp = openHttpConnectionToString(client, getHttpsUrl(likelyOnline), "serverinfo");
                 getServerVersion(resp);
-            }
-            catch (HostHttpResponseException e) {
+            } catch (HostHttpResponseException e) {
                 if (e.getErrorCode() == 401) {
-                    // Cert validation error - fall back to HTTP
+                    // The host is reachable and authenticated over pin-verified TLS, but this
+                    // client is no longer paired. HTTP yields the display fields for unpairing.
                     return openHttpConnectionToString(client, baseUrlHttp, "serverinfo");
                 }
-
-                // If it's not a cert validation error, throw it
                 throw e;
             }
-
             return resp;
         }
         else {
