@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.StringWriter;
 import java.math.BigInteger;
+import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -37,15 +38,19 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.os.Build;
 import android.util.Base64;
 
 import com.limelight.LimeLog;
 import com.limelight.nvstream.http.LimelightCryptoProvider;
+import com.limelight.security.KeystoreSecretVault;
+import com.limelight.security.SecretVault;
 
 public class AndroidCryptoProvider implements LimelightCryptoProvider {
 
     private final File certFile;
     private final File keyFile;
+    private final SecretVault vault;
 
     private X509Certificate cert;
     private PrivateKey key;
@@ -60,6 +65,10 @@ public class AndroidCryptoProvider implements LimelightCryptoProvider {
 
         certFile = new File(dataPath + File.separator + "client.crt");
         keyFile = new File(dataPath + File.separator + "client.key");
+        // Android Keystore AES-GCM vault for the Moonlight client private key.
+        // Below API 23 there is no AndroidKeyStore provider; the key stays in
+        // app-private storage there (documented fallback, logged on save).
+        vault = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? new KeystoreSecretVault() : null;
     }
 
     private byte[] loadFileToBytes(File f) {
@@ -89,6 +98,22 @@ public class AndroidCryptoProvider implements LimelightCryptoProvider {
             return false;
         }
 
+        // Keys written since the Keystore vault was introduced are sealed with
+        // AES-256-GCM; older installs still have raw PKCS#8 bytes on disk.
+        final boolean legacyPlaintextKey = !KeystoreSecretVault.isSealed(keyBytes);
+        if (!legacyPlaintextKey) {
+            if (vault == null) {
+                LimeLog.warning("Sealed client key requires Android 6.0 or newer");
+                return false;
+            }
+            try {
+                keyBytes = vault.open(keyBytes);
+            } catch (GeneralSecurityException | IOException e) {
+                LimeLog.warning("Cannot decrypt client key: " + e.getMessage());
+                return false;
+            }
+        }
+
         try {
             CertificateFactory certFactory = CertificateFactory.getInstance("X.509", bcProvider);
             cert = (X509Certificate) certFactory.generateCertificate(new ByteArrayInputStream(certBytes));
@@ -107,7 +132,41 @@ public class AndroidCryptoProvider implements LimelightCryptoProvider {
             return false;
         }
 
+        if (legacyPlaintextKey) {
+            sealLegacyKeyFile(keyBytes);
+        }
         return true;
+    }
+
+    /**
+     * One-time migration: replace a legacy plaintext PKCS#8 key file with its
+     * Keystore-sealed form. If sealing is unavailable, the working key is left
+     * untouched so pairing is never lost.
+     */
+    private void sealLegacyKeyFile(byte[] plaintextKey) {
+        if (vault == null) {
+            return;
+        }
+        try {
+            byte[] sealed = vault.seal(plaintextKey);
+            try (FileOutputStream keyOut = new FileOutputStream(keyFile)) {
+                keyOut.write(sealed);
+            }
+            LimeLog.info("Migrated Moonlight client key to the Android Keystore vault");
+        } catch (GeneralSecurityException | IOException e) {
+            LimeLog.warning("Could not encrypt legacy client key: " + e.getMessage());
+        }
+    }
+
+    private byte[] sealClientKey(byte[] plaintextKey) {
+        if (vault != null) {
+            try {
+                return vault.seal(plaintextKey);
+            } catch (GeneralSecurityException | IOException e) {
+                LimeLog.warning("Android Keystore unavailable; storing client key unencrypted: " + e.getMessage());
+            }
+        }
+        return plaintextKey;
     }
 
     @SuppressLint("TrulyRandom")
@@ -177,8 +236,9 @@ public class AndroidCryptoProvider implements LimelightCryptoProvider {
                 }
             }
 
-            // Write the private out in PKCS8 format
-            keyOut.write(key.getEncoded());
+            // Write the private key in PKCS8 format, sealed with AES-GCM via the
+            // Android Keystore vault when available.
+            keyOut.write(sealClientKey(key.getEncoded()));
 
             LimeLog.info("Saved generated key pair to disk");
         } catch (IOException e) {
