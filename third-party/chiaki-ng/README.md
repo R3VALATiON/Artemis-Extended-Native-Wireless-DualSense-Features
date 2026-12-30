@@ -39,11 +39,17 @@ Apply in this order on a clean pinned checkout:
      so the Android side can save the console key (previously only when
      `auto_regist` was already set).
 2. [`patches/curl-artemis-android.patch`](patches/curl-artemis-android.patch)
-   (`lib/url.c`, `lib/vtls/openssl.c`):
+   (`lib/asyn-thread.c`, `lib/url.c`, `lib/vtls/openssl.c`):
    - pick up `CURL_CA_BUNDLE` / `SSL_CERT_FILE` as the default CA file;
    - load the CA file through a memory BIO when OpenSSL is built with
      `OPENSSL_NO_STDIO`, and ignore duplicate-certificate errors from
      `X509_STORE_add_cert`.
+   - backport the CVE-2025-0665 eventfd double-close fix from curl
+     `ff5091aa9f73802e894b1cbdf24ab84e103200e2`: only close the threaded
+     resolver wakeup eventfd in `destroy_thread_sync_data()` when
+     `USE_EVENTFD` is not defined. Without this, Android's `fdsan` aborts the
+     app when libcurl tears down a connection while opening a PSN holepunch
+     session on 64-bit ABIs.
 
 The app-side integration (JNI wrapper, `chiaki_video_decoder.c`,
 `chiaki_audio_output.cpp`, `chiaki_jni.c`, certificate pin handling, decoder
