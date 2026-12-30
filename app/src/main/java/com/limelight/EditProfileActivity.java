@@ -399,7 +399,8 @@ public class EditProfileActivity extends AppCompatActivity {
         @Override
         public float getFloat(String key, float defValue) {
             Object value = values.get(key);
-            return value instanceof Float ? (Float) value : defValue;
+            // Profile maps parsed from JSON store whole numbers as Double; accept any Number.
+            return value instanceof Number ? ((Number) value).floatValue() : defValue;
         }
 
         @Override
@@ -411,7 +412,16 @@ public class EditProfileActivity extends AppCompatActivity {
         @Override
         public java.util.Set<String> getStringSet(String key, java.util.Set<String> defValues) {
             Object value = values.get(key);
-            return value instanceof java.util.Set ? (java.util.Set<String>) value : defValues;
+            if (value instanceof java.util.Collection) {
+                java.util.Set<String> restored = new java.util.LinkedHashSet<>();
+                for (Object item : (java.util.Collection<?>) value) {
+                    if (item instanceof String) {
+                        restored.add((String) item);
+                    }
+                }
+                return restored;
+            }
+            return defValues;
         }
 
         @Override

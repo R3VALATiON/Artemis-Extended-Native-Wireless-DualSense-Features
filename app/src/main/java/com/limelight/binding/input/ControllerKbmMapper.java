@@ -12,6 +12,7 @@ import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.KeyboardPacket;
 import com.limelight.nvstream.input.MouseButtonPacket;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.profiles.ProfilesManager;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -150,7 +151,7 @@ public final class ControllerKbmMapper {
     public ControllerKbmMapper(Context context, NvConnection connection,
                                PreferenceConfiguration preferenceConfiguration) {
         this.connection = connection;
-        this.preferences = PreferenceManager.getDefaultSharedPreferences(context);
+        this.preferences = ProfilesManager.getInstance().getOverlayingSharedPreferences(context);
         this.keyboardTranslator = new KeyboardTranslator(preferenceConfiguration);
     }
 

@@ -66,6 +66,7 @@ import com.limelight.binding.input.ControllerHandler;
 import com.limelight.dualsense.DualSenseBridge;
 import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.binding.video.MediaCodecHelper;
+import com.limelight.profiles.ProfilesManager;
 import com.limelight.utils.Dialog;
 import com.limelight.utils.FileUriUtils;
 import com.limelight.utils.PerformanceDataTracker;
@@ -94,10 +95,7 @@ public class StreamSettings extends AppCompatActivity {
             Display.Mode mode = getActiveDisplay(StreamSettings.this, previousPrefs).getMode();
             previousDisplayPixelCount = mode.getPhysicalWidth() * mode.getPhysicalHeight();
         }
-        prefsFragment = new SettingsFragment(PreferenceConfiguration.readPreferences(
-                this,
-                PreferenceManager.getDefaultSharedPreferences(this)
-        ));
+        prefsFragment = new SettingsFragment(PreferenceConfiguration.readPreferences(this));
         getSupportFragmentManager().beginTransaction().replace(
                 R.id.stream_settings, prefsFragment
         ).commitAllowingStateLoss();
@@ -215,7 +213,7 @@ public class StreamSettings extends AppCompatActivity {
         }
 
         protected SharedPreferences getPrefs() {
-            return getPreferenceManager().getSharedPreferences();
+            return ProfilesManager.getInstance().getOverlayingSharedPreferences(requireContext());
         }
 
         private void setValue(String preferenceKey, String value) {
@@ -411,6 +409,12 @@ public class StreamSettings extends AppCompatActivity {
 
         @Override
         public void onCreatePreferences(Bundle bundle, String s) {
+            // The settings screen must show and edit the same values the rest of the app uses:
+            // the active profile's options overlaid on the base preferences.
+            if (getPreferenceManager().getPreferenceDataStore() == null) {
+                getPreferenceManager().setPreferenceDataStore(
+                        new SharedPreferencesDataStore(getPrefs()));
+            }
             initializePreferences();
             configureControllerShortcutPreference(
                     "gyro_mode_shortcut",

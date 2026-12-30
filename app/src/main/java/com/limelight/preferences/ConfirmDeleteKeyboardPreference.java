@@ -6,6 +6,7 @@ import android.util.AttributeSet;
 import android.widget.Toast;
 
 import com.limelight.R;
+import com.limelight.profiles.ProfilesManager;
 
 import static com.limelight.binding.input.virtual_controller.keyboard.KeyBoardControllerConfigurationLoader.OSC_PREFERENCE;
 import static com.limelight.binding.input.virtual_controller.keyboard.KeyBoardControllerConfigurationLoader.OSC_PREFERENCE_VALUE;
@@ -46,7 +47,7 @@ public class ConfirmDeleteKeyboardPreference extends DialogPreference {
         @Override
         public void onDialogClosed(boolean positiveResult) {
             if (positiveResult) {
-                String name= PreferenceManager.getDefaultSharedPreferences(getContext()).getString(OSC_PREFERENCE,OSC_PREFERENCE_VALUE);
+                String name= ProfilesManager.getInstance().getOverlayingSharedPreferences(getContext()).getString(OSC_PREFERENCE,OSC_PREFERENCE_VALUE);
                 getContext().getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply();
                 Toast.makeText(getContext(), R.string.toast_reset_osc_success, Toast.LENGTH_SHORT).show();
             }

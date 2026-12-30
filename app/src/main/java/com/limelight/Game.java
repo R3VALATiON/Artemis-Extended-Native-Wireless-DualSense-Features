@@ -185,7 +185,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             int generation = nativeFeedbackTicker.generation();
             if (!connected || nativeFeedbackTicker.isSuspended()) return;
             long now = android.os.SystemClock.elapsedRealtime();
-            android.content.SharedPreferences prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(Game.this);
+            SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(Game.this);
             String mode = prefs.getString(com.limelight.dualsense.NativeFeedbackPolicy.MODE_PREF, "auto");
             long info = MoonBridge.getEstimatedRttInfo();
             int rtt = info == -1 ? -1 : (int) (info >>> 32);
@@ -202,12 +202,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     public void applyDualSenseAudioRoute(String selectedMode) {
         String normalized = ("usb_speaker".equals(selectedMode) || "usb_headset".equals(selectedMode) ||
                 "haptics_only".equals(selectedMode) || "off".equals(selectedMode)) ? selectedMode : "auto";
-        PreferenceManager.getDefaultSharedPreferences(this).edit()
+        ProfilesManager.getInstance().getOverlayingSharedPreferences(this).edit()
                 .putString(PreferenceConfiguration.DUALSENSE_AUDIO_MODE_PREF_STRING, normalized).apply();
         if (prefConfig != null) prefConfig.dualSenseAudioMode = normalized;
         DualSenseAudioBridge.configure(normalized,
                 prefConfig != null ? prefConfig.dualSenseControllerVolume :
-                        PreferenceManager.getDefaultSharedPreferences(this).getInt(
+                        ProfilesManager.getInstance().getOverlayingSharedPreferences(this).getInt(
                                 PreferenceConfiguration.DUALSENSE_CONTROLLER_VOLUME_PREF_STRING, 100));
         if ("off".equals(normalized)) {
             DualSenseAudioBridge.setNetworkAllowed(false);
@@ -224,7 +224,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     }
 
     public void cycleNativeFeedbackTraffic() {
-        android.content.SharedPreferences prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this);
+        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(this);
         String current = prefs.getString(com.limelight.dualsense.NativeFeedbackPolicy.MODE_PREF, "auto");
         String next = "auto".equals(current) ? "always" : "always".equals(current) ? "off" : "auto";
         prefs.edit().putString(com.limelight.dualsense.NativeFeedbackPolicy.MODE_PREF, next).apply();
@@ -1902,8 +1902,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         // Save zoom/pan before other cleanup
         if (prefConfig != null && prefConfig.rememberZoomPan && panZoomHandler != null) {
-            SharedPreferences basePrefs = PreferenceManager.getDefaultSharedPreferences(this);
-            basePrefs.edit()
+            SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(this);
+            prefs.edit()
                     .putFloat("number_zoom_scale", panZoomHandler.getScaleFactor())
                     .putFloat("number_pan_offset_x", panZoomHandler.getChildX())
                     .putFloat("number_pan_offset_y", panZoomHandler.getChildY())
@@ -2693,7 +2693,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 !PreferenceConfiguration.VOLUME_BUTTON_MODE_WINDOWS.equals(mode)) {
             return;
         }
-        PreferenceManager.getDefaultSharedPreferences(this).edit()
+        ProfilesManager.getInstance().getOverlayingSharedPreferences(this).edit()
                 .putString(PreferenceConfiguration.VOLUME_BUTTON_MODE_PREF_STRING, mode)
                 .apply();
         prefConfig.volumeButtonMode = mode;

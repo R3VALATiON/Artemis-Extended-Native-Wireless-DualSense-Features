@@ -39,6 +39,7 @@ import android.widget.Toast;
 import androidx.preference.PreferenceManager;
 
 import com.limelight.GameMenu;
+import com.limelight.profiles.ProfilesManager;
 import com.limelight.LimeLog;
 import com.limelight.Game;
 import com.limelight.R;
@@ -86,12 +87,13 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     }
 
     private byte requestedExtendedEmulationMode(byte detectedType) {
-        String mode = PreferenceManager.getDefaultSharedPreferences(activityContext)
-                .getString(CONTROLLER_EMULATION_MODE_PREF, "auto");
+        android.content.SharedPreferences prefs =
+                ProfilesManager.getInstance().getOverlayingSharedPreferences(activityContext);
+        String mode = prefs.getString(CONTROLLER_EMULATION_MODE_PREF, "auto");
         // Unknown/obsolete stored values are unsupported and fall back to auto,
         // so the native-disable guard below still applies.
         mode = com.limelight.dualsense.ControllerEmulationMode.normalize(mode);
-        if (!PreferenceManager.getDefaultSharedPreferences(activityContext).getBoolean(
+        if (!prefs.getBoolean(
                 com.limelight.dualsense.NativeFeedbackPolicy.NATIVE_CONTROLLER_PREF, true) &&
                 ("ds5".equals(mode) || ("auto".equals(mode) && detectedType == MoonBridge.LI_CTYPE_PS5))) return EXTENDED_EMULATION_DS4;
         if ("xbox".equals(mode)) return EXTENDED_EMULATION_XBOX;
@@ -345,7 +347,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         this.deviceVibrator = (Vibrator) activityContext.getSystemService(Context.VIBRATOR_SERVICE);
         this.deviceSensorManager = (SensorManager) activityContext.getSystemService(Context.SENSOR_SERVICE);
         this.controllerKbmMapper = new ControllerKbmMapper(activityContext, conn, prefConfig);
-        this.gyroAimPreferences = PreferenceManager.getDefaultSharedPreferences(activityContext);
+        this.gyroAimPreferences = ProfilesManager.getInstance().getOverlayingSharedPreferences(activityContext);
         this.inputManager = (InputManager) activityContext.getSystemService(Context.INPUT_SERVICE);
         this.mainThreadHandler = new Handler(Looper.getMainLooper());
 

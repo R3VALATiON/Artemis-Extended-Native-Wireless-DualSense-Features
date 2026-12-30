@@ -20,7 +20,9 @@ import java.io.Reader;
 import java.io.Writer;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -36,6 +38,7 @@ public class ProfilesManager {
     private UUID activeProfileId;
     private final List<ProfileChangeListener> listeners = new ArrayList<>();
     private Context appContext; // Application context for auto-save
+    private OverlaySharedPreferences cachedOverlay;
 
     private ProfilesManager() {}
 
@@ -46,7 +49,7 @@ public class ProfilesManager {
         return instance;
     }
 
-    public boolean load(Context context) {
+    public synchronized boolean load(Context context) {
         LimeLog.info("ArtemisProfile: Loading profile...");
         if (context == null) {
             return false;
@@ -99,7 +102,7 @@ public class ProfilesManager {
         return true;
     }
 
-    public boolean save(Context context) {
+    public synchronized boolean save(Context context) {
         if (context == null) {
             return false;
         }
@@ -130,23 +133,23 @@ public class ProfilesManager {
         return true;
     }
 
-    public List<SettingsProfile> getProfiles() {
+    public synchronized List<SettingsProfile> getProfiles() {
         return new ArrayList<>(profiles.values());
     }
 
-    public void add(SettingsProfile profile) {
+    public synchronized void add(SettingsProfile profile) {
         profiles.put(profile.getUuid(), profile);
         notifyListeners();
         saveIfPossible();
     }
 
-    public void update(SettingsProfile profile) {
+    public synchronized void update(SettingsProfile profile) {
         profiles.put(profile.getUuid(), profile);
         notifyListeners();
         saveIfPossible();
     }
 
-    public void delete(UUID uuid) {
+    public synchronized void delete(UUID uuid) {
         profiles.remove(uuid);
         if (uuid.equals(activeProfileId)) {
             activeProfileId = null;
@@ -155,31 +158,31 @@ public class ProfilesManager {
         saveIfPossible();
     }
 
-    public void setActive(UUID uuid) {
+    public synchronized void setActive(UUID uuid) {
         activeProfileId = uuid;
         notifyListeners();
         saveIfPossible();
     }
 
-    public SettingsProfile getActive() {
+    public synchronized SettingsProfile getActive() {
         return activeProfileId == null ? null : profiles.get(activeProfileId);
     }
 
     @NonNull
-    public String getActiveName() {
+    public synchronized String getActiveName() {
         SettingsProfile active = getActive();
         return active == null ? "" : active.getName();
     }
 
-    public void addListener(ProfileChangeListener listener) {
+    public synchronized void addListener(ProfileChangeListener listener) {
         listeners.add(listener);
     }
 
-    public void removeListener(ProfileChangeListener listener) {
+    public synchronized void removeListener(ProfileChangeListener listener) {
         listeners.remove(listener);
     }
 
-    private void notifyListeners() {
+    private synchronized void notifyListeners() {
         for (ProfileChangeListener listener : listeners) {
             listener.onProfilesChanged();
         }
@@ -196,68 +199,255 @@ public class ProfilesManager {
 
     /**
      * Returns a SharedPreferences that overlays the active profile's options on top of the real prefs.
+     *
+     * <p>Reads are answered by the active profile when it defines the key. Edits are applied to
+     * both the active profile's options and the base preferences: a setting changed while a
+     * profile is active takes effect immediately (no longer masked by the overlay), is persisted
+     * with that profile, and is mirrored into the base preferences so it is not lost when the
+     * profile is deactivated.</p>
+     *
+     * <p>The same wrapper is reused while the same profile stays active, because audio and input
+     * callbacks read preferences on every packet/frame. It resolves the profile's current options
+     * map on each access, so replacing the map via {@code setOptions()} is still observed.</p>
      */
-    public SharedPreferences getOverlayingSharedPreferences(Context context) {
+    public synchronized SharedPreferences getOverlayingSharedPreferences(Context context) {
         SharedPreferences base = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context);
         SettingsProfile active = getActive();
         if (active == null || active.getOptions() == null) {
             return base;
         }
-        return new OverlaySharedPreferences(base, active.getOptions());
+        if (cachedOverlay == null || cachedOverlay.profile != active || cachedOverlay.base != base) {
+            cachedOverlay = new OverlaySharedPreferences(base, active);
+        }
+        return cachedOverlay;
     }
 
     /**
      * Wraps a SharedPreferences to override and shadow values from a profile's options map.
      */
-    private static class OverlaySharedPreferences implements SharedPreferences {
+    private class OverlaySharedPreferences implements SharedPreferences {
         private final SharedPreferences base;
-        private final Map<String, Object> patch;
-        OverlaySharedPreferences(SharedPreferences base, Map<String, Object> patch) {
+        private final SettingsProfile profile;
+
+        OverlaySharedPreferences(SharedPreferences base, SettingsProfile profile) {
             this.base = base;
-            this.patch = patch;
+            this.profile = profile;
         }
+
+        /** Current options of the profile; setOptions() replaces this map on the same profile object. */
+        private Map<String, Object> patch() {
+            return profile.getOptions();
+        }
+
         @Override public Map<String, ?> getAll() {
-            Map<String, Object> combined = new LinkedHashMap<>(base.getAll());
-            combined.putAll(patch);
-            return combined;
+            synchronized (ProfilesManager.this) {
+                Map<String, Object> combined = new LinkedHashMap<>(base.getAll());
+                Map<String, Object> patch = patch();
+                if (patch != null) {
+                    combined.putAll(patch);
+                }
+                return combined;
+            }
         }
         @Override public String getString(String key, String defValue) {
-            if (patch.containsKey(key)) return (String) patch.get(key);
-            return base.getString(key, defValue);
+            synchronized (ProfilesManager.this) {
+                Map<String, Object> patch = patch();
+                if (patch != null && patch.containsKey(key)) {
+                    Object value = patch.get(key);
+                    return value instanceof String ? (String) value : defValue;
+                }
+                return base.getString(key, defValue);
+            }
         }
         @Override public int getInt(String key, int defValue) {
-            if (patch.containsKey(key)) return ((Number) patch.get(key)).intValue();
-            return base.getInt(key, defValue);
+            synchronized (ProfilesManager.this) {
+                Map<String, Object> patch = patch();
+                if (patch != null && patch.containsKey(key)) {
+                    Object value = patch.get(key);
+                    return value instanceof Number ? ((Number) value).intValue() : defValue;
+                }
+                return base.getInt(key, defValue);
+            }
         }
         @Override public long getLong(String key, long defValue) {
-            if (patch.containsKey(key)) return ((Number) patch.get(key)).longValue();
-            return base.getLong(key, defValue);
+            synchronized (ProfilesManager.this) {
+                Map<String, Object> patch = patch();
+                if (patch != null && patch.containsKey(key)) {
+                    Object value = patch.get(key);
+                    return value instanceof Number ? ((Number) value).longValue() : defValue;
+                }
+                return base.getLong(key, defValue);
+            }
         }
         @Override public float getFloat(String key, float defValue) {
-            if (patch.containsKey(key)) return ((Number) patch.get(key)).floatValue();
-            return base.getFloat(key, defValue);
+            synchronized (ProfilesManager.this) {
+                Map<String, Object> patch = patch();
+                if (patch != null && patch.containsKey(key)) {
+                    Object value = patch.get(key);
+                    return value instanceof Number ? ((Number) value).floatValue() : defValue;
+                }
+                return base.getFloat(key, defValue);
+            }
         }
         @Override public boolean getBoolean(String key, boolean defValue) {
-            if (patch.containsKey(key)) return (Boolean) patch.get(key);
-            return base.getBoolean(key, defValue);
+            synchronized (ProfilesManager.this) {
+                Map<String, Object> patch = patch();
+                if (patch != null && patch.containsKey(key)) {
+                    Object value = patch.get(key);
+                    return value instanceof Boolean ? (Boolean) value : defValue;
+                }
+                return base.getBoolean(key, defValue);
+            }
         }
         @Override public Set<String> getStringSet(String key, Set<String> defValues) {
-            if (patch.containsKey(key)) return (Set<String>) patch.get(key);
-            return base.getStringSet(key, defValues);
+            synchronized (ProfilesManager.this) {
+                Map<String, Object> patch = patch();
+                if (patch != null && patch.containsKey(key)) {
+                    Object value = patch.get(key);
+                    if (value instanceof Collection) {
+                        // Profiles round-trip through JSON, which turns string sets into arrays.
+                        // Also return a copy so callers can never mutate the stored options map.
+                        Set<String> restored = new LinkedHashSet<>();
+                        for (Object item : (Collection<?>) value) {
+                            if (item instanceof String) {
+                                restored.add((String) item);
+                            }
+                        }
+                        return restored;
+                    }
+                    return defValues;
+                }
+                Set<String> baseValue = base.getStringSet(key, defValues);
+                return baseValue == null ? null : new LinkedHashSet<>(baseValue);
+            }
         }
         @Override public boolean contains(String key) {
-            return patch.containsKey(key) || base.contains(key);
+            synchronized (ProfilesManager.this) {
+                Map<String, Object> patch = patch();
+                return (patch != null && patch.containsKey(key)) || base.contains(key);
+            }
         }
-        @Override public Editor edit() { return base.edit(); }
+        @Override public Editor edit() { return new OverlayEditor(base.edit()); }
         @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {
             base.registerOnSharedPreferenceChangeListener(listener);
         }
         @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {
             base.unregisterOnSharedPreferenceChangeListener(listener);
         }
+
+        /**
+         * Stages an edit while the editor is being built and applies it to the active profile's
+         * options only when the base editor is committed or applied. The base editor is called
+         * immediately during put/remove/clear, exactly like a regular SharedPreferences editor;
+         * the profile map is untouched until commit() succeeds or apply() is called.
+         */
+        private class OverlayEditor implements Editor {
+            private final Editor baseEditor;
+            private final Map<String, Object> pending = new LinkedHashMap<>();
+            private final Set<String> removals = new LinkedHashSet<>();
+            private boolean cleared;
+
+            OverlayEditor(Editor baseEditor) {
+                this.baseEditor = baseEditor;
+            }
+
+            private Editor stagePut(String key, Object value) {
+                removals.remove(key);
+                pending.put(key, value);
+                return this;
+            }
+
+            @Override public Editor putString(String key, String value) {
+                if (value == null) return remove(key);
+                baseEditor.putString(key, value);
+                return stagePut(key, value);
+            }
+            @Override public Editor putStringSet(String key, Set<String> values) {
+                if (values == null) return remove(key);
+                Set<String> copy = new LinkedHashSet<>(values);
+                baseEditor.putStringSet(key, copy);
+                return stagePut(key, copy);
+            }
+            @Override public Editor putInt(String key, int value) {
+                baseEditor.putInt(key, value);
+                return stagePut(key, value);
+            }
+            @Override public Editor putLong(String key, long value) {
+                baseEditor.putLong(key, value);
+                return stagePut(key, value);
+            }
+            @Override public Editor putFloat(String key, float value) {
+                baseEditor.putFloat(key, value);
+                return stagePut(key, value);
+            }
+            @Override public Editor putBoolean(String key, boolean value) {
+                baseEditor.putBoolean(key, value);
+                return stagePut(key, value);
+            }
+            @Override public Editor remove(String key) {
+                pending.remove(key);
+                removals.add(key);
+                baseEditor.remove(key);
+                return this;
+            }
+            @Override public Editor clear() {
+                pending.clear();
+                removals.clear();
+                cleared = true;
+                baseEditor.clear();
+                return this;
+            }
+            @Override public boolean commit() {
+                boolean result = baseEditor.commit();
+                if (result) {
+                    finish();
+                }
+                return result;
+            }
+            @Override public void apply() {
+                baseEditor.apply();
+                finish();
+            }
+
+            /**
+             * Pushes the staged edit into the active profile's options and persists/notifies only
+             * when a value actually changed. Called once per commit()/apply(), never while building
+             * the editor.
+             */
+            private void finish() {
+                if (!cleared && pending.isEmpty() && removals.isEmpty()) {
+                    return;
+                }
+                boolean changed = false;
+                synchronized (ProfilesManager.this) {
+                    Map<String, Object> patch = patch();
+                    if (patch != null) {
+                        if (cleared) {
+                            changed = !patch.isEmpty();
+                            patch.clear();
+                        }
+                        for (String key : removals) {
+                            if (patch.remove(key) != null) {
+                                changed = true;
+                            }
+                        }
+                        for (Map.Entry<String, Object> entry : pending.entrySet()) {
+                            Object previous = patch.put(entry.getKey(), entry.getValue());
+                            if (previous == null || !previous.equals(entry.getValue())) {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if (changed) {
+                    saveIfPossible();
+                    notifyListeners();
+                }
+            }
+        }
     }
 
-    private boolean saveIfPossible() {
+    private synchronized boolean saveIfPossible() {
         if (appContext != null) {
             return save(appContext);
         }

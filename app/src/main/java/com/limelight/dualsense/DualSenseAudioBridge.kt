@@ -15,6 +15,7 @@ import android.os.SystemClock
 import androidx.preference.PreferenceManager
 import com.limelight.LimeLog
 import com.limelight.binding.input.driver.DualSenseController
+import com.limelight.profiles.ProfilesManager
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -251,7 +252,7 @@ object DualSenseAudioBridge {
         // amplitudes, envelopes, bass boosts, or any other synthetic feedback.
         // Custom Bluetooth HID haptics are opt-in and experimental. USB
         // haptics and standard rumble remain available without this switch.
-        val bluetoothHapticsOptIn = PreferenceManager.getDefaultSharedPreferences(appContext)
+        val bluetoothHapticsOptIn = ProfilesManager.getInstance().getOverlayingSharedPreferences(appContext)
             .getBoolean("dualsense_bluetooth_haptics_experimental", false)
         // Explicit USB speaker/headset modes own the audio route and must not
         // fall through to direct Bluetooth on USB failure.

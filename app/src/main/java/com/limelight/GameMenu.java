@@ -57,6 +57,7 @@ import androidx.preference.PreferenceManager;
 import com.limelight.dualsense.DualSenseBridge;
 import com.limelight.dualsense.DualSenseAudioBridge;
 import com.limelight.dualsense.DualSenseMicrophoneBridge;
+import com.limelight.profiles.ProfilesManager;
 import com.limelight.binding.input.driver.DualSenseController;
 import com.example.usbbtonandroid.DualSenseInput;
 import androidx.appcompat.view.WindowCallbackWrapper;
@@ -872,7 +873,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private LinearLayout createControllerVolumePanel() {
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(game);
+        SharedPreferences preferences = ProfilesManager.getInstance().getOverlayingSharedPreferences(game);
         int initialVolume = Math.max(0, Math.min(100, preferences.getInt(
                 PreferenceConfiguration.DUALSENSE_CONTROLLER_VOLUME_PREF_STRING,
                 PreferenceConfiguration.DEFAULT_DUALSENSE_CONTROLLER_VOLUME)));
@@ -2139,7 +2140,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private void showGyroAimSettingsMenu(GameInputDevice device) {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(game);
+        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(game);
         ScrollView scrollView = new ScrollView(getThemedContext());
         LinearLayout layout = new LinearLayout(getThemedContext());
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -2251,7 +2252,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private void showGyroAxisMappingMenu(GameInputDevice device) {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(game);
+        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(game);
         ScrollView scroll = new ScrollView(getThemedContext());
         LinearLayout layout = new LinearLayout(getThemedContext());
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -2291,7 +2292,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
 
     private boolean isPlayStationKbmIconLayout() {
         return CONTROLLER_KBM_ICON_LAYOUT_PLAYSTATION.equals(
-                PreferenceManager.getDefaultSharedPreferences(game).getString(
+                ProfilesManager.getInstance().getOverlayingSharedPreferences(game).getString(
                         CONTROLLER_KBM_ICON_LAYOUT_PREF,
                         CONTROLLER_KBM_ICON_LAYOUT_XBOX));
     }
@@ -3226,7 +3227,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
         if (currentDialog != null) {
             currentDialog.dismiss();
         }
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(game);
+        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(game);
         ScrollView scrollView = new ScrollView(getThemedContext());
         LinearLayout layout = new LinearLayout(getThemedContext());
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -3807,7 +3808,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
         boolean playStationLayout = isPlayStationKbmIconLayout();
         Button layoutToggle = createModernDialogButton(
                 playStationLayout ? "PS" : "Xbox", false, () -> {
-                    PreferenceManager.getDefaultSharedPreferences(game).edit()
+                    ProfilesManager.getInstance().getOverlayingSharedPreferences(game).edit()
                             .putString(CONTROLLER_KBM_ICON_LAYOUT_PREF,
                                     playStationLayout ?
                                             CONTROLLER_KBM_ICON_LAYOUT_XBOX :
@@ -4051,7 +4052,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private String microphoneStatusLabel() {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(game);
+        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(game);
         boolean enabled = prefs.getBoolean(
                 PreferenceConfiguration.DUALSENSE_MICROPHONE_ENABLED_PREF_STRING, false);
         if (!enabled) return "Off";
@@ -4059,7 +4060,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private String microphoneSourceLabel() {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(game);
+        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(game);
         String source = prefs.getString(PreferenceConfiguration.DUALSENSE_MICROPHONE_SOURCE_PREF_STRING,
                 PreferenceConfiguration.DEFAULT_DUALSENSE_MICROPHONE_SOURCE);
         if (DualSenseMicrophoneBridge.SOURCE_DUALSENSE.equals(source)) return "DualSense controller";
@@ -4067,7 +4068,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private String audioRouteLabel() {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(game);
+        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(game);
         String route = prefs.getString(PreferenceConfiguration.DUALSENSE_AUDIO_MODE_PREF_STRING,
                 PreferenceConfiguration.DEFAULT_DUALSENSE_AUDIO_MODE);
         switch (route) {
@@ -4080,7 +4081,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private void showDualSenseMicrophoneMenu(GameInputDevice device) {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(game);
+        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(game);
         boolean enabled = prefs.getBoolean(
                 PreferenceConfiguration.DUALSENSE_MICROPHONE_ENABLED_PREF_STRING, false);
         String selectedSource = prefs.getString(
@@ -4168,7 +4169,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private void setMicrophoneSource(String source, GameInputDevice device) {
-        PreferenceManager.getDefaultSharedPreferences(game).edit()
+        ProfilesManager.getInstance().getOverlayingSharedPreferences(game).edit()
                 .putString(PreferenceConfiguration.DUALSENSE_MICROPHONE_SOURCE_PREF_STRING, source)
                 .apply();
         game.refreshDualSenseMicrophoneCapture();

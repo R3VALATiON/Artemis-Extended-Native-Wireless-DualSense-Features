@@ -3,6 +3,8 @@ package com.limelight.dualsense
 import android.content.Context
 import androidx.preference.PreferenceManager
 
+import com.limelight.profiles.ProfilesManager
+
 /**
  * Temporary A/B switch for the custom Artemis DualSense bridge paths
  * (HCI adapter, wired USB bridge, and direct Bluetooth HID bridge).
@@ -19,7 +21,7 @@ object BridgeFeatureFlags {
         when {
             AbTestMode.isNativeOnly() -> false
             AbTestMode.isBridgeOnly() -> true
-            else -> PreferenceManager.getDefaultSharedPreferences(context)
+            else -> ProfilesManager.getInstance().getOverlayingSharedPreferences(context)
                 .getBoolean(CUSTOM_BRIDGE_ENABLED_KEY, true)
         }
 }

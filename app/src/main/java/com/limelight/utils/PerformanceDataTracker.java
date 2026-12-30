@@ -69,6 +69,7 @@ public class PerformanceDataTracker {
             newEntry.put(FIELD_FRAME_PACING, framePacing);
             newEntry.put(FIELD_DATETIME, dateTime);
 
+            // Diagnostic logs are device-level telemetry, not a per-profile setting.
             SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
             String existingLogsRaw = prefs.getString(PREF_KEY_LOG, "");
 
