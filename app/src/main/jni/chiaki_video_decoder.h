@@ -26,6 +26,12 @@ typedef struct artemis_chiaki_video_decoder_t
 	ChiakiThread output_thread;
 	bool output_thread_started;
 	atomic_bool shutdown_output;
+	// Last VPS/SPS/PPS access unit delivered by libchiaki (its profile header).
+	// libchiaki only hands it over once per profile, so keep a copy to prime a
+	// decoder that is recreated after the activity returns from background.
+	uint8_t *param_sets;
+	size_t param_sets_size;
+	bool log_next_sample;
 	int32_t target_width;
 	int32_t target_height;
 	int32_t target_fps;

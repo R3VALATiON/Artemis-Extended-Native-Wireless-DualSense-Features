@@ -794,6 +794,16 @@ public class RemotePlayStreamActivity extends AppCompatActivity
     public void surfaceCreated(@NonNull SurfaceHolder holder) {
         surfaceReady = true;
         bindSurfaceIfChanged(holder.getSurface());
+        // Coming back from background recreates the surface (and the decoder in
+        // native code); ask the console for a fresh keyframe so the resumed
+        // stream starts decoding immediately.
+        if (streamConnected) {
+            synchronized (nativeHandleLock) {
+                if (sessionHandle != 0L) {
+                    ChiakiNative.nativeRequestIdr(sessionHandle);
+                }
+            }
+        }
     }
 
     @Override

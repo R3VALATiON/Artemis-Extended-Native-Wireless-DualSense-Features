@@ -114,6 +114,47 @@ static bool is_nvidia_decoder(const char *name)
 }
 
 static void *output_thread_func(void *arg);
+static bool queue_access_unit_locked(ArtemisChiakiVideoDecoder *decoder, const uint8_t *buf, size_t buf_size, bool advance_pts);
+
+// True when every NAL unit in this Annex-B buffer is a parameter set (HEVC
+// VPS/SPS/PPS or H.264 SPS/PPS). libchiaki uses this layout for the profile
+// header passed to video_sample right after a profile switch.
+static bool is_parameter_set_buffer(ArtemisChiakiVideoDecoder *decoder, const uint8_t *buf, size_t size)
+{
+	bool any = false;
+	bool hevc = decoder->target_codec == CHIAKI_CODEC_H265 || decoder->target_codec == CHIAKI_CODEC_H265_HDR;
+	size_t i = 0;
+	while(i + 3 < size)
+	{
+		if(buf[i] == 0 && buf[i + 1] == 0 && buf[i + 2] == 1)
+		{
+			i += 3;
+			if(i >= size)
+				break;
+			int type = hevc ? ((buf[i] >> 1) & 0x3F) : (buf[i] & 0x1F);
+			bool is_param = hevc ? (type == 32 || type == 33 || type == 34) : (type == 7 || type == 8);
+			if(!is_param)
+				return false;
+			any = true;
+		}
+		else
+			i++;
+	}
+	return any;
+}
+
+static void remember_parameter_sets_locked(ArtemisChiakiVideoDecoder *decoder, const uint8_t *buf, size_t size)
+{
+	if(decoder->param_sets && decoder->param_sets_size == size && memcmp(decoder->param_sets, buf, size) == 0)
+		return;
+	uint8_t *copy = malloc(size);
+	if(!copy)
+		return;
+	memcpy(copy, buf, size);
+	free(decoder->param_sets);
+	decoder->param_sets = copy;
+	decoder->param_sets_size = size;
+}
 
 static const char *codec_mime(ChiakiCodec codec)
 {
@@ -273,41 +314,52 @@ static bool init_decoder_locked(ArtemisChiakiVideoDecoder *decoder)
 		return false;
 	}
 	decoder->output_thread_started = true;
+	decoder->log_next_sample = true;
 	CHIAKI_LOGI(decoder->log, "AMediaCodec started (%s [%s] %dx%d@%dfps, ll-tier=%d)",
 		mime, codec_name[0] ? codec_name : "default",
 		decoder->target_width, decoder->target_height, decoder->target_fps, configured_tier);
 	return true;
 }
 
-static void kill_decoder_unlocked(ArtemisChiakiVideoDecoder *decoder)
+// A decoder created after the surface was re-attached has missed the profile
+// header that libchiaki delivers only once. Queue the cached parameter sets
+// first so the next IDR can be decoded instead of producing garbage frames.
+static bool init_and_prime_decoder_locked(ArtemisChiakiVideoDecoder *decoder)
 {
-	AMediaCodec *codec_to_free = NULL;
-	bool join_thread = false;
-
-	chiaki_mutex_lock(&decoder->codec_mutex);
-	if(decoder->codec)
+	if(!init_decoder_locked(decoder))
+		return false;
+	if(decoder->param_sets && decoder->param_sets_size)
 	{
-		atomic_store_explicit(&decoder->shutdown_output, true, memory_order_release);
-		join_thread = decoder->output_thread_started;
+		queue_access_unit_locked(decoder, decoder->param_sets, decoder->param_sets_size, false);
+		CHIAKI_LOGI(decoder->log, "Primed recreated decoder with %zu bytes of cached parameter sets",
+			decoder->param_sets_size);
 	}
-	chiaki_mutex_unlock(&decoder->codec_mutex);
+	return true;
+}
 
-	if(join_thread)
+// Caller must hold decoder->codec_mutex. Stopping, joining and deleting the
+// codec while holding the lock keeps video_sample() and set_surface() from
+// racing with the teardown: the output thread never takes codec_mutex, so
+// joining it here cannot deadlock. Previously the lock was dropped between
+// signals, which let video_sample() recreate a decoder against a window that
+// surfaceDestroyed was about to release (codec ended up in Released state and
+// the resumed stream stayed black).
+static void kill_decoder_locked(ArtemisChiakiVideoDecoder *decoder)
+{
+	AMediaCodec *codec_to_free = decoder->codec;
+	if(!codec_to_free)
+		return;
+
+	atomic_store_explicit(&decoder->shutdown_output, true, memory_order_release);
+	if(decoder->output_thread_started)
 	{
 		chiaki_thread_join(&decoder->output_thread, NULL);
+		decoder->output_thread_started = false;
 	}
 
-	chiaki_mutex_lock(&decoder->codec_mutex);
-	decoder->output_thread_started = false;
-	codec_to_free = decoder->codec;
 	decoder->codec = NULL;
-	chiaki_mutex_unlock(&decoder->codec_mutex);
-
-	if(codec_to_free)
-	{
-		AMediaCodec_stop(codec_to_free);
-		AMediaCodec_delete(codec_to_free);
-	}
+	AMediaCodec_stop(codec_to_free);
+	AMediaCodec_delete(codec_to_free);
 }
 
 ChiakiErrorCode artemis_chiaki_video_decoder_init(
@@ -336,9 +388,8 @@ ChiakiErrorCode artemis_chiaki_video_decoder_init(
 
 void artemis_chiaki_video_decoder_fini(ArtemisChiakiVideoDecoder *decoder)
 {
-	kill_decoder_unlocked(decoder);
-
 	chiaki_mutex_lock(&decoder->codec_mutex);
+	kill_decoder_locked(decoder);
 	if(decoder->window)
 	{
 		ANativeWindow_release(decoder->window);
@@ -346,6 +397,9 @@ void artemis_chiaki_video_decoder_fini(ArtemisChiakiVideoDecoder *decoder)
 	}
 	chiaki_mutex_unlock(&decoder->codec_mutex);
 
+	free(decoder->param_sets);
+	decoder->param_sets = NULL;
+	decoder->param_sets_size = 0;
 	chiaki_mutex_fini(&decoder->codec_mutex);
 }
 
@@ -353,21 +407,23 @@ void artemis_chiaki_video_decoder_set_surface(ArtemisChiakiVideoDecoder *decoder
 {
 	ANativeWindow *new_window = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
 
-	// If clearing an active surface, safely tear down decoder outside the lock first
+	chiaki_mutex_lock(&decoder->codec_mutex);
+
 	if(!new_window)
 	{
-		kill_decoder_unlocked(decoder);
-		chiaki_mutex_lock(&decoder->codec_mutex);
+		// Release the window before killing the decoder so video_sample()
+		// cannot create a fresh codec backed by a surface that is being torn
+		// down while the activity moves to the background.
 		if(decoder->window)
 		{
 			ANativeWindow_release(decoder->window);
 			decoder->window = NULL;
 		}
+		kill_decoder_locked(decoder);
 		chiaki_mutex_unlock(&decoder->codec_mutex);
 		return;
 	}
 
-	chiaki_mutex_lock(&decoder->codec_mutex);
 	if(decoder->window == new_window && decoder->codec)
 	{
 		ANativeWindow_release(new_window);
@@ -386,15 +442,13 @@ void artemis_chiaki_video_decoder_set_surface(ArtemisChiakiVideoDecoder *decoder
 		if(st != AMEDIA_OK)
 		{
 			CHIAKI_LOGW(decoder->log, "AMediaCodec_setOutputSurface failed (%d), recreating decoder", (int)st);
-			chiaki_mutex_unlock(&decoder->codec_mutex);
-			kill_decoder_unlocked(decoder);
-			chiaki_mutex_lock(&decoder->codec_mutex);
-			init_decoder_locked(decoder);
+			kill_decoder_locked(decoder);
+			init_and_prime_decoder_locked(decoder);
 		}
 	}
 	else
 	{
-		init_decoder_locked(decoder);
+		init_and_prime_decoder_locked(decoder);
 	}
 	chiaki_mutex_unlock(&decoder->codec_mutex);
 }
@@ -406,14 +460,43 @@ bool artemis_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 	ArtemisChiakiVideoDecoder *decoder = (ArtemisChiakiVideoDecoder *)user;
 
 	chiaki_mutex_lock(&decoder->codec_mutex);
+	bool param_sets = is_parameter_set_buffer(decoder, buf, buf_size);
+	if(param_sets)
+	{
+		remember_parameter_sets_locked(decoder, buf, buf_size);
+		CHIAKI_LOGI(decoder->log, "Cached video parameter sets (%zu bytes)", buf_size);
+	}
+
+	if(!decoder->window)
+	{
+		chiaki_mutex_unlock(&decoder->codec_mutex);
+		return false; // Surface detached; IDR is requested again once it re-attaches
+	}
 	if(!decoder->codec)
 	{
-		if(!init_decoder_locked(decoder))
+		if(!init_and_prime_decoder_locked(decoder))
 		{
 			chiaki_mutex_unlock(&decoder->codec_mutex);
 			return false; // Surface not attached yet; signal frame not decoded so IDR is requested once ready
 		}
 	}
+
+	if(decoder->log_next_sample)
+	{
+		decoder->log_next_sample = false;
+		CHIAKI_LOGI(decoder->log, "First video sample for new decoder: %zu bytes, head=%02x %02x %02x %02x %02x %02x%s",
+			buf_size, buf_size > 0 ? buf[0] : 0, buf_size > 1 ? buf[1] : 0, buf_size > 2 ? buf[2] : 0,
+			buf_size > 3 ? buf[3] : 0, buf_size > 4 ? buf[4] : 0, buf_size > 5 ? buf[5] : 0,
+			param_sets ? " (parameter sets)" : "");
+	}
+
+	bool queued = queue_access_unit_locked(decoder, buf, buf_size, true);
+	chiaki_mutex_unlock(&decoder->codec_mutex);
+	return queued;
+}
+
+static bool queue_access_unit_locked(ArtemisChiakiVideoDecoder *decoder, const uint8_t *buf, size_t buf_size, bool advance_pts)
+{
 
 	bool queued_all = true;
 	uint64_t frame_pts = decoder->timestamp_cur;
@@ -450,11 +533,10 @@ bool artemis_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 			break;
 		}
 	}
-	if(queued_all)
+	if(queued_all && advance_pts)
 	{
 		decoder->timestamp_cur += decoder->frame_duration_us;
 	}
-	chiaki_mutex_unlock(&decoder->codec_mutex);
 	return queued_all;
 }
 
@@ -464,7 +546,7 @@ static void *output_thread_func(void *arg)
 	// Boost output drain thread priority to urgent display (-8) to avoid SurfaceFlinger presentation jitter
 	setpriority(PRIO_PROCESS, 0, -8);
 
-	// Capture codec pointer once; kill_decoder_unlocked() always joins this thread before stopping/deleting codec.
+	// Capture codec pointer once; kill_decoder_locked() always joins this thread before stopping/deleting codec.
 	AMediaCodec *codec = decoder->codec;
 	if(!codec)
 		return NULL;
