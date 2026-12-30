@@ -1147,4 +1147,12 @@
     <string name="psn_login_paste_title">Paste PSN redirect URL</string>
     <string name="psn_login_paste_message">After signing in to Sony in your browser, copy the full redirect URL (https://remoteplay.dl.playstation.net/remoteplay/redirect?code=…) or just the code value and paste it here.</string>
     <string name="psn_login_paste_hint">https://remoteplay.dl.playstation.net/remoteplay/redirect?code=…</string>
+    <string name="title_credits">Credits &amp; licenses</string>
+    <string name="summary_credits">People and open-source projects behind this app</string>
+    <string name="credits_heading">Credits &amp; licenses</string>
+    <string name="credits_subtitle">People and open-source projects behind Artemis</string>
+    <string name="credits_back">Navigate up</string>
+    <string name="credits_notice">Artemis DS Personal Test is an unofficial personal fork and is not endorsed by any upstream project. Upstream authors retain credit and their original licence terms. Names and trademarks belong to their respective owners. Full notices and licence texts ship with the repository: LICENSE.txt, BUILD_NOTICE.md and MATERIAL_ICONS_NOTICE.md.</string>
+    <string name="credits_open_github">Open full credits and notices on GitHub</string>
+    <string name="credits_no_browser">No browser available to open this link.</string>
 </resources>

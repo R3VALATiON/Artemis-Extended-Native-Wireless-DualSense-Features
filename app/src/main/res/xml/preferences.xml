@@ -1114,5 +1114,11 @@
             android:summary="@string/summary_follow_update"
             android:title="@string/title_follow_update"
             app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="pref_credits"
+            android:summary="@string/summary_credits"
+            android:title="@string/title_credits"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 </PreferenceScreen>
