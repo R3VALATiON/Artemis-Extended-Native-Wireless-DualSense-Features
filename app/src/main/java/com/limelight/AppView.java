@@ -90,8 +90,15 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
     public final static String SHOW_HIDDEN_APPS_EXTRA = "ShowHiddenApps";
 
     private ComputerManagerService.ComputerManagerBinder managerBinder;
+    private boolean destroyed;
+    // Set from the return value of bindService() so onDestroy() can unbind even
+    // when onServiceConnected() never arrived (or arrived after destruction).
+    private boolean computerManagerBound;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         public void onServiceConnected(ComponentName className, IBinder binder) {
+            if (destroyed || !computerManagerBound) {
+                return;
+            }
             final ComputerManagerService.ComputerManagerBinder localBinder =
                     ((ComputerManagerService.ComputerManagerBinder)binder);
 
@@ -101,6 +108,12 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                 public void run() {
                     // Wait for the binder to be ready
                     localBinder.waitForReady();
+
+                    // The activity may have been destroyed while we waited for the
+                    // service. Do not touch its helpers or start polling after that.
+                    if (destroyed || isDestroyed()) {
+                        return;
+                    }
 
                     // Get the computer object
                     computer = localBinder.getComputer(uuidString);
@@ -143,7 +156,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            if (isFinishing() || isChangingConfigurations()) {
+                            if (isFinishing() || isDestroyed() || isChangingConfigurations()) {
                                 return;
                             }
 
@@ -193,7 +206,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
 
     private void startComputerUpdates() {
         // Don't start polling if we're not bound or in the foreground
-        if (managerBinder == null || !inForeground) {
+        if (destroyed || managerBinder == null || !inForeground) {
             return;
         }
 
@@ -337,7 +350,7 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
         this.prefConfig = PreferenceConfiguration.readPreferences(this);
 
         // Bind to the computer manager service
-        bindService(new Intent(this, ComputerManagerService.class), serviceConnection,
+        computerManagerBound = bindService(new Intent(this, ComputerManagerService.class), serviceConnection,
                 Service.BIND_AUTO_CREATE);
     }
 
@@ -382,13 +395,16 @@ public class AppView extends AppCompatActivity implements AdapterFragmentCallbac
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        destroyed = true;
 
         SpinnerDialog.closeDialogs(this);
         Dialog.closeDialogs();
 
-        if (managerBinder != null) {
+        if (computerManagerBound) {
+            computerManagerBound = false;
             unbindService(serviceConnection);
         }
+        managerBinder = null;
     }
 
     @Override

@@ -46,10 +46,17 @@ import androidx.appcompat.app.AppCompatActivity;
 public class AddComputerManually extends AppCompatActivity {
     private TextView hostText;
     private ComputerManagerService.ComputerManagerBinder managerBinder;
+    private volatile boolean destroyed;
+    // Set from the return value of bindService() so onDestroy() can unbind even
+    // when onServiceConnected() never delivered a binder.
+    private boolean computerManagerBound;
     private final LinkedBlockingQueue<String> computersToAdd = new LinkedBlockingQueue<>();
     private Thread addThread;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         public void onServiceConnected(ComponentName className, final IBinder binder) {
+            if (destroyed || !computerManagerBound) {
+                return;
+            }
             managerBinder = ((ComputerManagerService.ComputerManagerBinder)binder);
             startAddThread();
         }
@@ -272,9 +279,12 @@ public class AddComputerManually extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        destroyed = true;
 
-        if (managerBinder != null) {
-            joinAddThread();
+        joinAddThread();
+        managerBinder = null;
+        if (computerManagerBound) {
+            computerManagerBound = false;
             unbindService(serviceConnection);
         }
     }
@@ -361,8 +371,8 @@ public class AddComputerManually extends AppCompatActivity {
         });
 
         // Bind to the ComputerManager service
-        bindService(new Intent(AddComputerManually.this,
-                    ComputerManagerService.class), serviceConnection, Service.BIND_AUTO_CREATE);
+        computerManagerBound = bindService(new Intent(AddComputerManually.this,
+                ComputerManagerService.class), serviceConnection, Service.BIND_AUTO_CREATE);
 
 
         // Check if we have been called from deep link

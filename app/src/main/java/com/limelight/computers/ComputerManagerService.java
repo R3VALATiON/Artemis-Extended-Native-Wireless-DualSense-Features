@@ -67,9 +67,16 @@ public class ComputerManagerService extends Service {
     private ConnectivityManager.NetworkCallback networkCallback;
 
     private DiscoveryService.DiscoveryBinder discoveryBinder;
+    private volatile boolean destroyed;
+    // Set from the return value of bindService() so onDestroy() can unbind even
+    // when onServiceConnected() never delivered a binder.
+    private boolean discoveryServiceBound;
     private final ServiceConnection discoveryServiceConnection = new ServiceConnection() {
         public void onServiceConnected(ComponentName className, IBinder binder) {
             synchronized (discoveryServiceConnection) {
+                if (destroyed) {
+                    return;
+                }
                 DiscoveryService.DiscoveryBinder privateBinder = ((DiscoveryService.DiscoveryBinder)binder);
 
                 // Set us as the event listener
@@ -227,7 +234,7 @@ public class ComputerManagerService extends Service {
         public void waitForReady() {
             synchronized (discoveryServiceConnection) {
                 try {
-                    while (discoveryBinder == null) {
+                    while (discoveryBinder == null && !destroyed) {
                         // Wait for the bind notification
                         discoveryServiceConnection.wait(1000);
                     }
@@ -716,7 +723,7 @@ public class ComputerManagerService extends Service {
     @Override
     public void onCreate() {
         // Bind to the discovery service
-        bindService(new Intent(this, DiscoveryService.class),
+        discoveryServiceBound = bindService(new Intent(this, DiscoveryService.class),
                 discoveryServiceConnection, Service.BIND_AUTO_CREATE);
 
         // Lookup or generate this device's UID
@@ -780,8 +787,16 @@ public class ComputerManagerService extends Service {
             connMgr.unregisterNetworkCallback(networkCallback);
         }
 
-        if (discoveryBinder != null) {
-            // Unbind from the discovery service
+        destroyed = true;
+        synchronized (discoveryServiceConnection) {
+            // Release any waitForReady() waiter and ignore a late binder.
+            discoveryBinder = null;
+            discoveryServiceConnection.notifyAll();
+        }
+        if (discoveryServiceBound) {
+            // Unbind from the discovery service. The bindService() result is the
+            // authoritative record: the binder callback may never have arrived.
+            discoveryServiceBound = false;
             unbindService(discoveryServiceConnection);
         }
 

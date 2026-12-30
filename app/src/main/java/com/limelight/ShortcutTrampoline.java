@@ -55,11 +55,18 @@ public class ShortcutTrampoline extends AppCompatActivity {
     private SpinnerDialog blockingLoadSpinner;
 
     private ComputerManagerService.ComputerManagerBinder managerBinder;
+    private volatile boolean destroyed;
+    // Set from the return value of bindService() so onStop()/onDestroy() can
+    // unbind even when onServiceConnected() never delivered a binder.
+    private boolean computerManagerBound;
 
     private static final String TAG = "ShortcutTrampoline";
 
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         public void onServiceConnected(ComponentName className, IBinder binder) {
+            if (destroyed || !computerManagerBound) {
+                return;
+            }
             final ComputerManagerService.ComputerManagerBinder localBinder =
                     ((ComputerManagerService.ComputerManagerBinder)binder);
 
@@ -69,6 +76,11 @@ public class ShortcutTrampoline extends AppCompatActivity {
                 public void run() {
                     // Wait for the binder to be ready
                     localBinder.waitForReady();
+
+                    // The activity may have been stopped/destroyed while we waited.
+                    if (destroyed || isDestroyed()) {
+                        return;
+                    }
 
                     // Now make the binder visible
                     managerBinder = localBinder;
@@ -87,12 +99,9 @@ public class ShortcutTrampoline extends AppCompatActivity {
                             blockingLoadSpinner = null;
                         }
 
-                        if (managerBinder != null) {
-                            unbindService(serviceConnection);
-                            managerBinder = null;
-                        }
+                    unbindComputerManagerService();
 
-                        return;
+                    return;
                     }
 
                     // Force CMS to repoll this machine
@@ -218,13 +227,9 @@ public class ShortcutTrampoline extends AppCompatActivity {
                                                     true);
                                         }
 
-                                        // We don't want any more callbacks from now on, so go ahead
-                                        // and unbind from the service
-                                        if (managerBinder != null) {
-                                            managerBinder.stopPolling();
-                                            unbindService(serviceConnection);
-                                            managerBinder = null;
-                                        }
+                    // We don't want any more callbacks from now on, so go ahead
+                    // and unbind from the service
+                    unbindComputerManagerService();
                                     }
                                 });
                             }
@@ -501,7 +506,7 @@ public class ShortcutTrampoline extends AppCompatActivity {
         }
 
         // Bind to the computer manager service
-        bindService(new Intent(this, ComputerManagerService.class), serviceConnection,
+        computerManagerBound = bindService(new Intent(this, ComputerManagerService.class), serviceConnection,
                 Service.BIND_AUTO_CREATE);
 
         blockingLoadSpinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
@@ -512,6 +517,8 @@ public class ShortcutTrampoline extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
 
+        destroyed = true;
+
         if (blockingLoadSpinner != null) {
             blockingLoadSpinner.dismiss();
             blockingLoadSpinner = null;
@@ -519,12 +526,28 @@ public class ShortcutTrampoline extends AppCompatActivity {
 
         Dialog.closeDialogs();
 
-        if (managerBinder != null) {
-            managerBinder.stopPolling();
-            unbindService(serviceConnection);
-            managerBinder = null;
-        }
+        unbindComputerManagerService();
 
         finish();
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        unbindComputerManagerService();
+        super.onDestroy();
+    }
+
+    /** Stops polling (if bound) and releases a pending or active binding once. */
+    private void unbindComputerManagerService() {
+        ComputerManagerService.ComputerManagerBinder binder = managerBinder;
+        managerBinder = null;
+        if (binder != null) {
+            binder.stopPolling();
+        }
+        if (computerManagerBound) {
+            computerManagerBound = false;
+            unbindService(serviceConnection);
+        }
     }
 }

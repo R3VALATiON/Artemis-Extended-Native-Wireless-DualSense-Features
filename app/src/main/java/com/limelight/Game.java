@@ -365,20 +365,24 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private WifiManager.WifiLock highPerfWifiLock;
     private WifiManager.WifiLock lowLatencyWifiLock;
 
-    private boolean connectedToUsbDriverService = false;
+    // Set from the return value of bindService() so onDestroy() can unbind even
+    // when onServiceConnected() never arrived (or arrived after destruction).
+    private boolean usbDriverServiceBound = false;
     private ServiceConnection usbDriverServiceConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName componentName, IBinder iBinder) {
+            if (destroyed || !usbDriverServiceBound) {
+                return;
+            }
             UsbDriverService.UsbDriverBinder binder = (UsbDriverService.UsbDriverBinder) iBinder;
             binder.setListener(controllerHandler);
             binder.setStateListener(Game.this);
             binder.start();
-            connectedToUsbDriverService = true;
         }
 
         @Override
         public void onServiceDisconnected(ComponentName componentName) {
-            connectedToUsbDriverService = false;
+            // The connection is still registered; onDestroy() must still unbind it.
         }
     };
 
@@ -1906,8 +1910,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                     .apply();
         }
 
-        if (connectedToUsbDriverService) {
+        if (usbDriverServiceBound) {
             // Unbind from the discovery service
+            usbDriverServiceBound = false;
             unbindService(usbDriverServiceConnection);
         }
 
@@ -4300,7 +4305,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 if (prefConfig.usbDriver) {
                     // Start the USB driver from the same guarded path as the
                     // rest of the connection state.
-                    bindService(new Intent(Game.this, UsbDriverService.class),
+                    usbDriverServiceBound = bindService(new Intent(Game.this, UsbDriverService.class),
                             usbDriverServiceConnection, Service.BIND_AUTO_CREATE);
                 }
             }

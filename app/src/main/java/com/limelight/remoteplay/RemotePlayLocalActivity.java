@@ -162,12 +162,17 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
     private MulticastLock multicastLock;
 
     private DiscoveryService.DiscoveryBinder discoveryBinder;
+    // Set from the return value of bindService() so onPause()/onDestroy() release
+    // the binding even when onServiceConnected() has not delivered a binder yet.
     private boolean discoveryBound;
+    private boolean destroyed;
     private final ServiceConnection discoveryConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName className, IBinder binder) {
+            if (destroyed || !discoveryBound) {
+                return;
+            }
             discoveryBinder = (DiscoveryService.DiscoveryBinder) binder;
-            discoveryBound = true;
             discoveryBinder.setListener(RemotePlayLocalActivity.this);
             discoveryBinder.startDiscovery(3000);
         }
@@ -175,7 +180,6 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
         @Override
         public void onServiceDisconnected(ComponentName className) {
             discoveryBinder = null;
-            discoveryBound = false;
         }
     };
 
@@ -289,7 +293,7 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
             }
         }
         startUdpDiscovery();
-        bindService(new Intent(this, DiscoveryService.class), discoveryConnection,
+        discoveryBound = bindService(new Intent(this, DiscoveryService.class), discoveryConnection,
                 Context.BIND_AUTO_CREATE);
     }
 
@@ -298,15 +302,18 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
         super.onPause();
         stopUdpDiscovery();
         if (discoveryBound) {
-            try {
-                discoveryBinder.stopDiscovery();
-            } catch (Exception ignored) {
+            if (discoveryBinder != null) {
+                try {
+                    discoveryBinder.stopDiscovery();
+                } catch (Exception ignored) {
+                }
             }
             try {
                 unbindService(discoveryConnection);
             } catch (Exception ignored) {
             }
             discoveryBound = false;
+            discoveryBinder = null;
         }
         if (multicastLock != null && multicastLock.isHeld()) {
             try {
@@ -314,6 +321,20 @@ public class RemotePlayLocalActivity extends AppCompatActivity implements MdnsDi
             } catch (Exception ignored) {
             }
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        if (discoveryBound) {
+            try {
+                unbindService(discoveryConnection);
+            } catch (Exception ignored) {
+            }
+            discoveryBound = false;
+            discoveryBinder = null;
+        }
+        super.onDestroy();
     }
 
     @Override

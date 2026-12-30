@@ -78,10 +78,17 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     private ShortcutHelper shortcutHelper;
     private ComputerManagerService.ComputerManagerBinder managerBinder;
     private boolean freezeUpdates, runningPolling, inForeground, completeOnCreateCalled;
+    private boolean destroyed;
+    // Set from the return value of bindService() so onDestroy() can unbind even
+    // when onServiceConnected() never arrived (or arrived after destruction).
+    private boolean computerManagerBound;
     private ComputerDetails.AddressTuple pendingPairingAddress;
     private String pendingPairingPin, pendingPairingPassphrase;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         public void onServiceConnected(ComponentName className, IBinder binder) {
+            if (destroyed || !computerManagerBound) {
+                return;
+            }
             final ComputerManagerService.ComputerManagerBinder localBinder =
                     ((ComputerManagerService.ComputerManagerBinder)binder);
 
@@ -91,6 +98,13 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                 public void run() {
                     // Wait for the binder to be ready
                     localBinder.waitForReady();
+
+                    // The activity may have been destroyed while we waited for the
+                    // service. Do not publish the binder, start polling or touch
+                    // this Activity after that point.
+                    if (destroyed || isDestroyed()) {
+                        return;
+                    }
 
                     // Now make the binder visible
                     managerBinder = localBinder;
@@ -285,6 +299,11 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     }
 
     private void completeOnCreate() {
+        // This can be posted from the GL surface callback; the activity may
+        // already be gone by the time it runs.
+        if (destroyed || isFinishing()) {
+            return;
+        }
         completeOnCreateCalled = true;
 
         shortcutHelper = new ShortcutHelper(this);
@@ -292,7 +311,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         UiHelper.setLocale(this);
 
         // Bind to the computer manager service
-        bindService(new Intent(PcView.this, ComputerManagerService.class), serviceConnection,
+        computerManagerBound = bindService(new Intent(PcView.this, ComputerManagerService.class), serviceConnection,
                 Service.BIND_AUTO_CREATE);
 
         pcGridAdapter = new PcGridAdapter(this, PreferenceConfiguration.readPreferences(this));
@@ -303,7 +322,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     private void startComputerUpdates() {
         // Only allow polling to start if we're bound to CMS, polling is not already running,
         // and our activity is in the foreground.
-        if (managerBinder != null && !runningPolling && inForeground) {
+        if (!destroyed && managerBinder != null && !runningPolling && inForeground) {
             freezeUpdates = false;
             managerBinder.startPolling(new ComputerManagerListener() {
                 @Override
@@ -378,10 +397,13 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     @Override
     public void onDestroy() {
         super.onDestroy();
+        destroyed = true;
 
-        if (managerBinder != null) {
+        if (computerManagerBound) {
+            computerManagerBound = false;
             unbindService(serviceConnection);
         }
+        managerBinder = null;
     }
 
     @Override
