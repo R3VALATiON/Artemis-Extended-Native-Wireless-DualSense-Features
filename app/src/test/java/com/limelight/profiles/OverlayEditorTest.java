@@ -274,4 +274,89 @@ public class OverlayEditorTest {
         first.add("injected");
         assertEquals(new LinkedHashSet<>(Arrays.asList("a", "b")), overlay.getStringSet("hidden_apps", null));
     }
+
+    @Test
+    public void clearOnOverlayClearsBaseAndBaseOverridesButKeepsProfileOnlyOptions() {
+        SettingsProfile profile = activateProfile(
+                "{\"video_bitrate_kbps\":15000,\"profile_only_option\":\"keep-me\"}");
+        ProfilesManager pm = ProfilesManager.getInstance();
+        SharedPreferences base = PreferenceManager.getDefaultSharedPreferences(ctx);
+        base.edit()
+                .putInt("video_bitrate_kbps", 10000)
+                .putBoolean("checkbox_enable_rumble", true)
+                .putString("base_only_option", "v")
+                .apply();
+        SharedPreferences overlay = pm.getOverlayingSharedPreferences(ctx);
+        assertEquals(15000, overlay.getInt("video_bitrate_kbps", -1));
+
+        assertTrue(overlay.edit().clear().commit());
+
+        // The base store is cleared like a regular SharedPreferences.Editor.clear().
+        assertTrue(base.getAll().isEmpty());
+        // Overrides of keys that were in the base store are dropped: they must not resurrect
+        // values that were just cleared from base.
+        assertFalse(profile.getOptions().containsKey("video_bitrate_kbps"));
+        assertFalse(overlay.contains("video_bitrate_kbps"));
+        assertFalse(overlay.contains("checkbox_enable_rumble"));
+        assertNull(overlay.getString("base_only_option", null));
+        // Options that only ever existed in the profile are not part of the base store and survive.
+        assertTrue(profile.getOptions().containsKey("profile_only_option"));
+        assertEquals("keep-me", overlay.getString("profile_only_option", null));
+    }
+
+    @Test
+    public void clearThenPutInSameEditorKeepsThePut() {
+        SettingsProfile profile = activateProfile("{\"video_bitrate_kbps\":15000}");
+        ProfilesManager pm = ProfilesManager.getInstance();
+        SharedPreferences base = PreferenceManager.getDefaultSharedPreferences(ctx);
+        base.edit().putInt("video_bitrate_kbps", 10000).apply();
+        SharedPreferences overlay = pm.getOverlayingSharedPreferences(ctx);
+
+        assertTrue(overlay.edit().clear().putInt("video_bitrate_kbps", 21000).commit());
+
+        assertEquals(21000, overlay.getInt("video_bitrate_kbps", -1));
+        assertEquals(21000, base.getInt("video_bitrate_kbps", -1));
+        assertEquals(21000, ((Number) profile.getOptions().get("video_bitrate_kbps")).intValue());
+    }
+
+    @Test
+    public void legacyKeyLeftInProfileDoesNotRerunBaseMigration() {
+        // Profiles created before v31 can carry old keys in their options map. The migration
+        // owns the base store only: a legacy key in a profile must neither be used to rewrite
+        // base values nor retrigger on every read.
+        SettingsProfile profile = activateProfile(
+                "{\"checkbox_51_surround\":true,\"checkbox_disable_frame_drop\":true,\"checkbox_stretch_video\":true}");
+        SharedPreferences base = PreferenceManager.getDefaultSharedPreferences(ctx);
+        base.edit().putString("frame_pacing", "smoothness").putString("list_audio_config", "2").apply();
+
+        com.limelight.preferences.PreferenceConfiguration.readPreferences(ctx);
+        com.limelight.preferences.PreferenceConfiguration.readPreferences(ctx);
+
+        assertEquals("smoothness", base.getString("frame_pacing", null));
+        assertEquals("2", base.getString("list_audio_config", null));
+        // Profile-owned legacy keys are left untouched (they are not silently deleted).
+        assertTrue(profile.getOptions().containsKey("checkbox_51_surround"));
+        assertTrue(profile.getOptions().containsKey("checkbox_disable_frame_drop"));
+        assertTrue(profile.getOptions().containsKey("checkbox_stretch_video"));
+    }
+
+    @Test
+    public void legacyKeyInBaseStillMigratesOnce() {
+        activateProfile("{}");
+        SharedPreferences base = PreferenceManager.getDefaultSharedPreferences(ctx);
+        base.edit()
+                .putBoolean("checkbox_disable_frame_drop", true)
+                .putBoolean("checkbox_stretch_video", true)
+                .putBoolean("checkbox_51_surround", true)
+                .apply();
+
+        com.limelight.preferences.PreferenceConfiguration.readPreferences(ctx);
+
+        assertEquals("balanced", base.getString("frame_pacing", null));
+        assertEquals("stretch", base.getString("list_video_scale_mode", null));
+        assertEquals("51", base.getString("list_audio_config", null));
+        assertFalse(base.contains("checkbox_disable_frame_drop"));
+        assertFalse(base.contains("checkbox_stretch_video"));
+        assertFalse(base.contains("checkbox_51_surround"));
+    }
 }

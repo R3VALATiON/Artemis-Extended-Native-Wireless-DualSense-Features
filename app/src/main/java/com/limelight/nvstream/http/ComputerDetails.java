@@ -81,6 +81,10 @@ public class ComputerDetails {
     public String runningGameUUID;
     public String rawAppList;
     public boolean nvidiaServer;
+    // Transient: set by polling when the host answered but its leaf certificate no longer
+    // matches the pinned certificate. The PC is shown as offline, but the context menu offers an
+    // explicit re-pair action that pins the host's new certificate.
+    public volatile boolean pinMismatch;
 
     // VDisplay info
     public boolean vDisplaySupported = false;
@@ -156,6 +160,7 @@ public class ComputerDetails {
         this.externalPort = details.externalPort;
         this.httpsPort = details.httpsPort;
         this.pairState = details.pairState;
+        this.pinMismatch = details.pinMismatch;
         this.runningGameId = details.runningGameId;
         this.runningGameUUID = details.runningGameUUID;
         this.nvidiaServer = details.nvidiaServer;

@@ -750,7 +750,8 @@ class DirectDualSenseBtHidBridge(context: Context)
         val candidates = dualSenseCandidates(devices)
         connectedDualSenseDevices = candidates.count { DirectDualSenseBtSelector.score(it.second) > 0 }
         val best = DirectDualSenseBtSelector.pick(candidates.map { it.second })
-        selectedDevice = best?.let { winner -> candidates.first { it.second == winner }.first }
+        val selected = best?.let { winner -> candidates.first { it.second == winner } }
+        selectedDevice = selected?.first
         if(logChanges)
         {
             if(devices.isNotEmpty())
@@ -760,7 +761,8 @@ class DirectDualSenseBtHidBridge(context: Context)
                 {
                     selectedDevice != null ->
                         "Selected HID device: ${selectedDevice!!.displayName()} (${devices.size} connected, " +
-                            "$connectedDualSenseDevices DualSense-like)"
+                            "$connectedDualSenseDevices DualSense-like; evidence=" +
+                            "${DirectDualSenseBtSelector.evidence(selected!!.second)})"
                     devices.isEmpty() -> "No connected HID devices visible"
                     else ->
                         "No connected DualSense-like HID device found " +
@@ -1337,5 +1339,4 @@ class DirectDualSenseBtHidBridge(context: Context)
         }
     }
 }
-
 

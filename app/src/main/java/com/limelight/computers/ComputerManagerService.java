@@ -580,6 +580,13 @@ public class ComputerManagerService extends Service {
         } catch (XmlPullParserException e) {
             e.printStackTrace();
             return null;
+        } catch (NvHTTP.PinnedCertificateMismatchException e) {
+            // The host answered, but with a leaf that differs from our pinned certificate
+            // (e.g. it was reinstalled or paired again from another client). Fail closed, but
+            // remember why so the PC menu can offer an explicit re-pair action.
+            LimeLog.warning("Host certificate changed for " + details.name + " at " + address);
+            details.pinMismatch = true;
+            return null;
         } catch (IOException e) {
             return null;
         }
@@ -708,6 +715,9 @@ public class ComputerManagerService extends Service {
     private boolean pollComputer(ComputerDetails details) throws InterruptedException {
         // Poll all addresses in parallel to speed up the process
         LimeLog.info("Starting parallel poll for "+details.name+" ("+details.localAddress +", "+details.remoteAddress +", "+details.manualAddress+", "+details.ipv6Address+")");
+        // Recomputed by this poll; a mismatch only counts while the host still presents the
+        // changed certificate. A successful poll copies false from the fresh details object.
+        details.pinMismatch = false;
         ComputerDetails polledDetails = parallelPollPc(details);
         LimeLog.info("Parallel poll for "+details.name+" returned address: "+details.activeAddress);
 

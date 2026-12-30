@@ -340,12 +340,19 @@ public class ProfilesManager {
          * options only when the base editor is committed or applied. The base editor is called
          * immediately during put/remove/clear, exactly like a regular SharedPreferences editor;
          * the profile map is untouched until commit() succeeds or apply() is called.
+         *
+         * <p>{@link #clear()} clears the base store like a regular editor and drops the active
+         * profile's overrides for the keys that existed in base at that moment. Profile-only
+         * options are preserved instead of wiping the whole profile.</p>
          */
         private class OverlayEditor implements Editor {
             private final Editor baseEditor;
             private final Map<String, Object> pending = new LinkedHashMap<>();
             private final Set<String> removals = new LinkedHashSet<>();
-            private boolean cleared;
+            // Keys the base store held when clear() was called. Only those overrides are dropped
+            // from the profile: options that live exclusively in the profile are not part of the
+            // base store this editor clears and must survive.
+            private final Set<String> clearedBaseKeys = new LinkedHashSet<>();
 
             OverlayEditor(Editor baseEditor) {
                 this.baseEditor = baseEditor;
@@ -393,7 +400,10 @@ public class ProfilesManager {
             @Override public Editor clear() {
                 pending.clear();
                 removals.clear();
-                cleared = true;
+                clearedBaseKeys.clear();
+                synchronized (ProfilesManager.this) {
+                    clearedBaseKeys.addAll(base.getAll().keySet());
+                }
                 baseEditor.clear();
                 return this;
             }
@@ -415,16 +425,19 @@ public class ProfilesManager {
              * the editor.
              */
             private void finish() {
-                if (!cleared && pending.isEmpty() && removals.isEmpty()) {
+                if (pending.isEmpty() && removals.isEmpty() && clearedBaseKeys.isEmpty()) {
                     return;
                 }
                 boolean changed = false;
                 synchronized (ProfilesManager.this) {
                     Map<String, Object> patch = patch();
                     if (patch != null) {
-                        if (cleared) {
-                            changed = !patch.isEmpty();
-                            patch.clear();
+                        // clear() on the overlay clears the base store and drops the profile
+                        // overrides for keys that existed in base; profile-only options stay.
+                        for (String key : clearedBaseKeys) {
+                            if (patch.remove(key) != null) {
+                                changed = true;
+                            }
                         }
                         for (String key : removals) {
                             if (patch.remove(key) != null) {

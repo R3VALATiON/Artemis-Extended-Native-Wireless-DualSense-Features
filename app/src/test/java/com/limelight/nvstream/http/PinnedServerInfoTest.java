@@ -266,4 +266,37 @@ public class PinnedServerInfoTest {
         assertEquals(1, httpHits.get());
         assertEquals(0, httpsHits.get());
     }
+
+    @Test
+    public void certificateMismatchIsReportedAsItsOwnPinnedMismatchType() throws Exception {
+        NvHTTP http = client(certA);
+        assertThrows(NvHTTP.PinnedCertificateMismatchException.class, () -> http.getServerInfo(true));
+        assertEquals("a mismatch must not trigger cleartext serverinfo", 0, httpHits.get());
+        // Repeated automatic requests stay fail-closed and keep reporting the mismatch.
+        assertThrows(NvHTTP.PinnedCertificateMismatchException.class, () -> http.getPairState());
+        assertThrows(NvHTTP.PinnedCertificateMismatchException.class, () -> http.getComputerDetails(true));
+        assertEquals("a mismatch must not trigger cleartext serverinfo", 0, httpHits.get());
+        assertEquals(0, httpsHits.get());
+    }
+
+    @Test
+    public void explicitPairingServerInfoUsesPlainHttpOnly() throws Exception {
+        String resp = client(certA).getServerInfoForPairing(true);
+        assertTrue(resp.contains("HTTP Host"));
+        assertEquals(1, httpHits.get());
+        assertEquals("explicit pairing must not require trusting the stale pin", 0, httpsHits.get());
+    }
+
+    @Test
+    public void pinningTheNewCertificateAfterRePairRestoresAutomaticHttpsRequests() throws Exception {
+        NvHTTP http = client(certA);
+        assertThrows(NvHTTP.PinnedCertificateMismatchException.class, () -> http.getServerInfo(true));
+
+        // PairingManager fetched the host's current certificate B and pinned it.
+        http.setServerCert(certB);
+
+        assertTrue(http.getServerInfo(true).contains("HTTPS Host"));
+        assertEquals(PairingManager.PairState.PAIRED, http.getPairState());
+        assertEquals(0, httpHits.get());
+    }
 }

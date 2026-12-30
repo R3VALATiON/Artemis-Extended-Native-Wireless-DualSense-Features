@@ -446,7 +446,7 @@ object DualSenseMicrophoneBridge {
     }
 
     /** Compact, live end-to-end client-side status for the in-stream bridge popup. */
-    @JvmStatic fun diagnostics(): String {
+    @JvmStatic @Synchronized fun diagnostics(): String {
         if (!running) return "inactive"
         if (selectedSource != SOURCE_DUALSENSE) return "phone / USB capture active"
         val now = android.os.SystemClock.elapsedRealtime()

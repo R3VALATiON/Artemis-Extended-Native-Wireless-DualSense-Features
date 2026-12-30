@@ -701,9 +701,12 @@ private static int getFramePacingValue(Context context) {
         SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(context);
         SharedPreferences basePrefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context);
 
-        // Migrate legacy never drop frames option to the new location
-        if (prefs.contains(LEGACY_DISABLE_FRAME_DROP_PREF_STRING)) {
-            boolean legacyNeverDropFrames = prefs.getBoolean(LEGACY_DISABLE_FRAME_DROP_PREF_STRING, false);
+        // Migrate legacy never drop frames option to the new location. Legacy keys only ever
+        // lived in the base preferences, and the migration writes/removes there, so the checks
+        // must use basePrefs too: an active profile that still carries a legacy key must not make
+        // the migration re-run on every read and overwrite the current base value.
+        if (basePrefs.contains(LEGACY_DISABLE_FRAME_DROP_PREF_STRING)) {
+            boolean legacyNeverDropFrames = basePrefs.getBoolean(LEGACY_DISABLE_FRAME_DROP_PREF_STRING, false);
             // Legacy migration always writes to the base preferences, never into the active profile.
             basePrefs.edit()
                     .remove(LEGACY_DISABLE_FRAME_DROP_PREF_STRING)
@@ -788,9 +791,11 @@ private static int getFramePacingValue(Context context) {
         // (and turn a read into a profile save), so all writes in this method go to basePrefs.
         SharedPreferences basePrefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context);
 
-        // Migrate legacy preferences to the new locations
-        if (prefs.contains(LEGACY_ENABLE_51_SURROUND_PREF_STRING)) {
-            if (prefs.getBoolean(LEGACY_ENABLE_51_SURROUND_PREF_STRING, false)) {
+        // Migrate legacy preferences to the new locations. Legacy keys belong to the base
+        // preferences only; test and read them there so a profile carrying an old key can never
+        // re-trigger a migration that writes into basePrefs.
+        if (basePrefs.contains(LEGACY_ENABLE_51_SURROUND_PREF_STRING)) {
+            if (basePrefs.getBoolean(LEGACY_ENABLE_51_SURROUND_PREF_STRING, false)) {
                 basePrefs.edit()
                         .remove(LEGACY_ENABLE_51_SURROUND_PREF_STRING)
                         .putString(AUDIO_CONFIG_PREF_STRING, "51")
@@ -798,7 +803,7 @@ private static int getFramePacingValue(Context context) {
             }
         }
 
-        String str = prefs.getString(LEGACY_RES_FPS_PREF_STRING, null);
+        String str = basePrefs.getString(LEGACY_RES_FPS_PREF_STRING, null);
         if (str != null) {
             if (str.equals("360p30")) {
                 config.width = 640;
@@ -868,29 +873,29 @@ private static int getFramePacingValue(Context context) {
             config.fps = Float.parseFloat(prefs.getString(FPS_PREF_STRING, PreferenceConfiguration.DEFAULT_FPS));
         }
 
-        if (prefs.contains(LEGACY_STRETCH_PREF_STRING)) {
-            boolean stretch = prefs.getBoolean(LEGACY_STRETCH_PREF_STRING, false);
+        if (basePrefs.contains(LEGACY_STRETCH_PREF_STRING)) {
+            boolean stretch = basePrefs.getBoolean(LEGACY_STRETCH_PREF_STRING, false);
             basePrefs.edit()
                     .remove(LEGACY_STRETCH_PREF_STRING)
                     .putString(VIDEO_SCALE_MODE_PREF_STRING, stretch ? "stretch" : "fit")
                     .apply();
         }
 
-        if (prefs.contains(LEGACY_ENFORCE_REFRESH_RATE_STRING)) {
-            boolean enforce = prefs.getBoolean(LEGACY_ENFORCE_REFRESH_RATE_STRING, false);
+        if (basePrefs.contains(LEGACY_ENFORCE_REFRESH_RATE_STRING)) {
+            boolean enforce = basePrefs.getBoolean(LEGACY_ENFORCE_REFRESH_RATE_STRING, false);
             basePrefs.edit()
                     .remove(LEGACY_ENFORCE_REFRESH_RATE_STRING)
                     .putBoolean(ENFORCE_DISPLAY_MODE_PREF_STRING, enforce)
                     .apply();
         }
 
-        if (!prefs.contains(SMALL_ICONS_PREF_STRING)) {
+        if (!basePrefs.contains(SMALL_ICONS_PREF_STRING)) {
             // We need to write small icon mode's default to disk for the settings page to display
             // the current state of the option properly
             basePrefs.edit().putBoolean(SMALL_ICONS_PREF_STRING, getDefaultSmallMode(context)).apply();
         }
 
-        if (!prefs.contains(GAMEPAD_MOTION_SENSORS_PREF_STRING) && Build.VERSION.SDK_INT == Build.VERSION_CODES.S) {
+        if (!basePrefs.contains(GAMEPAD_MOTION_SENSORS_PREF_STRING) && Build.VERSION.SDK_INT == Build.VERSION_CODES.S) {
             // Android 12 has a nasty bug that causes crashes when the app touches the InputDevice's
             // associated InputDeviceSensorManager (just calling getSensorManager() is enough).
             // As a workaround, we will override the default value for the gamepad motion sensor

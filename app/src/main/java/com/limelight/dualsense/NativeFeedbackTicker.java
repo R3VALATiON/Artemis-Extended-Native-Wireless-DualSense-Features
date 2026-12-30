@@ -12,6 +12,14 @@ package com.limelight.dualsense;
  * <p>All time is passed in by the caller (the Activity uses
  * {@link android.os.SystemClock#elapsedRealtime()}), so tests can drive it with a fake clock and
  * fake sender/network callbacks. No Android types are referenced here.</p>
+ *
+ * <p>Threading: {@code tick()}, {@code onConnected()} and {@code suspend()} run on the activity's
+ * main thread, while {@code onAck()} is called from the moonlight control-stream callback thread
+ * and the accessors may be read from the UI thread. Every mutable field is therefore volatile so
+ * an ACK written on the callback thread is visible to the next tick and a queued tick from an old
+ * generation sees the teardown flag. The state machine is otherwise driven by the main-thread
+ * tick; an ACK that races with a renewal is ignored by request id and answered by the renewal.
+ * </p>
  */
 public final class NativeFeedbackTicker {
     /** Returns &gt; 0 when the policy request was handed to the host stream. */
@@ -35,14 +43,17 @@ public final class NativeFeedbackTicker {
     private final Sender sender;
     private final NetworkGate gate;
 
-    private boolean requested;
-    private int requestId;
-    private long lastSentMs;
-    private long nextAttemptMs;
-    private long lastAckMs;
-    private boolean ackEnabled;
-    private boolean suspended;
-    private int generation;
+    // Written by the main-thread tick/onConnected/suspend and read from the control-stream
+    // thread (requestId) and the UI thread; onAck() writes ackEnabled/lastAckMs from that
+    // control-stream thread. volatile keeps all of those hand-offs visible (see class doc).
+    private volatile boolean requested;
+    private volatile int requestId;
+    private volatile long lastSentMs;
+    private volatile long nextAttemptMs;
+    private volatile long lastAckMs;
+    private volatile boolean ackEnabled;
+    private volatile boolean suspended;
+    private volatile int generation;
 
     public NativeFeedbackTicker(Sender sender, NetworkGate gate) {
         if (sender == null || gate == null) {

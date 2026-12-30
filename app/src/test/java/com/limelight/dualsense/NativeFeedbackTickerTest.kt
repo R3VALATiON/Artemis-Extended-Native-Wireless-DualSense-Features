@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Fake-clock tests for the native feedback policy ticker extracted from Game. They cover the
@@ -306,5 +308,47 @@ class NativeFeedbackTickerTest {
         assertFalse(ticker.tick(ticker.generation(), false, 1000, "always", true, true, 50000, false, 10))
         assertTrue(sender.calls.isEmpty())
         assertTrue(gate.states.isEmpty())
+    }
+
+    @Test
+    fun ackFromControlStreamThreadIsVisibleToMainThreadTick() {
+        // Game.setAdaptiveTriggers() -> ticker.onAck() runs on moonlight's control-stream
+        // callback thread, while tick() runs on the activity's main-thread timer handler.
+        // The ACK written there must be visible to the next tick (volatile fields), otherwise
+        // the network gate would stay closed and native feedback traffic never admitted.
+        val controlThread = Executors.newSingleThreadExecutor()
+        try {
+            ticker.onConnected()
+            tick(1000, mode = "always")
+            assertEquals(true to 1, sender.calls.last())
+            assertFalse("Admission must wait for the ACK", gate.last())
+
+            controlThread.submit { ticker.onAck(1, true, 1100) }.get(5, TimeUnit.SECONDS)
+
+            assertTrue("ACK from the control thread must be visible", ticker.isAckEnabled)
+            tick(1500, mode = "always")
+            assertTrue("The next main-thread tick must admit traffic", gate.last())
+            assertFalse(ticker.isWaitingForHostAck(1500))
+        } finally {
+            controlThread.shutdownNow()
+        }
+    }
+
+    @Test
+    fun ackFromControlStreamThreadForStaleRequestIsIgnored() {
+        val controlThread = Executors.newSingleThreadExecutor()
+        try {
+            ticker.onConnected()
+            tick(1000, mode = "always")
+            assertEquals(1, ticker.requestId())
+
+            controlThread.submit { ticker.onAck(0, true, 1100) }.get(5, TimeUnit.SECONDS)
+
+            assertFalse(ticker.isAckEnabled)
+            tick(1500, mode = "always")
+            assertFalse(gate.last())
+        } finally {
+            controlThread.shutdownNow()
+        }
     }
 }

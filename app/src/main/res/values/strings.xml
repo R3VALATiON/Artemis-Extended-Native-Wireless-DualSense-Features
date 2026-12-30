@@ -54,6 +54,8 @@
     <string name="pcview_menu_header_online">Online</string>
     <string name="pcview_menu_header_offline">Offline</string>
     <string name="pcview_menu_header_unknown">Refreshing</string>
+    <string name="pcview_menu_header_certificate_changed">Host certificate changed</string>
+    <string name="pcview_menu_pair_certificate_changed">Re-pair with this PC</string>
     <string name="pcview_menu_app_list">View All Apps</string>
     <string name="pcview_menu_pair_pc">Legacy Pair</string>
     <string name="pcview_menu_pair_pc_otp">OTP Pair</string>
@@ -92,6 +94,8 @@
     <string name="pair_passphrase_hint">Passphrase</string>
     <string name="pair_pin_length_msg">Pin must be 4 digits long</string>
     <string name="pair_passphrase_length_msg">Passphrase must be at least 4 characters long</string>
+    <string name="pair_certificate_changed_success">Re-paired · new host certificate saved</string>
+    <string name="pair_certificate_changed_failed">The host\'s certificate changed. Pair again from this PC\'s menu to trust the new certificate.</string>
 
     <!-- WOL messages -->
     <string name="wol_pc_online">Computer is online</string>
@@ -107,6 +111,7 @@
     <string name="unpair_success">Unpaired successfully</string>
     <string name="unpair_fail">Failed to unpair</string>
     <string name="unpair_error">Device was not paired</string>
+    <string name="unpair_certificate_changed">Unpair request sent · choose Re-pair with this PC to save the host\'s new certificate.</string>
 
     <!-- Errors -->
     <string name="error_pc_offline">Computer is offline</string>

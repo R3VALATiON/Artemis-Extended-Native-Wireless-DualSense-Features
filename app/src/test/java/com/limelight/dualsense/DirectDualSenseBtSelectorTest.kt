@@ -81,4 +81,19 @@ class DirectDualSenseBtSelectorTest {
         assertFalse(DirectDualSenseBtSelector.isSonyDualSenseIdentity(0, 0))
         assertFalse(DirectDualSenseBtSelector.isSonyDualSenseIdentity(0x054c, 0))
     }
+
+    @Test fun evidenceClassSeparatesVerifiedSonyHardwareFromNameHeuristics() {
+        assertEquals("sony-vendor-product",
+            DirectDualSenseBtSelector.evidence(BtHidCandidate("AA:BB:CC:DD:EE:30", "Wireless Controller", sonyDualSenseInput = true)))
+        assertEquals("name-dualsense",
+            DirectDualSenseBtSelector.evidence(BtHidCandidate(null, "DualSense Wireless Controller")))
+        assertEquals("name-dualsense+playstation",
+            DirectDualSenseBtSelector.evidence(BtHidCandidate(null, "PlayStation DualSense Wireless Controller")))
+        assertEquals("name-legacy-wireless-controller",
+            DirectDualSenseBtSelector.evidence(BtHidCandidate(null, "Wireless Controller")))
+        assertEquals("name-playstation",
+            DirectDualSenseBtSelector.evidence(BtHidCandidate(null, "PlayStation Controller")))
+        assertEquals("none", DirectDualSenseBtSelector.evidence(BtHidCandidate(null, "Xbox Wireless Controller")))
+        assertEquals("none", DirectDualSenseBtSelector.evidence(BtHidCandidate(null, null)))
+    }
 }

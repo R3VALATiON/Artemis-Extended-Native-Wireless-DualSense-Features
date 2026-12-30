@@ -87,6 +87,22 @@ public class NvHTTP {
     private X509TrustManager trustManager;
     private X509KeyManager keyManager;
     private X509Certificate serverCert;
+    // Set by the pinned trust manager when the host presents a leaf that differs from the pin.
+    // openHttpConnection() converts the failing handshake into PinnedCertificateMismatchException
+    // so callers can tell "the host's certificate changed" from a generic network error.
+    private volatile boolean pinMismatchObserved;
+
+    /**
+     * A host with a stored pin presented a different leaf certificate. The pin stays authoritative
+     * and automatic requests remain fail-closed; only an explicit user-initiated Pair/Unpair may
+     * go on to fetch and pin the host's current certificate again (see getServerInfoForPairing()).
+     */
+    public static class PinnedCertificateMismatchException extends SSLHandshakeException {
+        PinnedCertificateMismatchException(Throwable cause) {
+            super("Host certificate changed since it was paired");
+            initCause(cause);
+        }
+    }
 
     void setServerCert(X509Certificate serverCert) {
         this.serverCert = serverCert;
@@ -97,6 +113,9 @@ public class NvHTTP {
     // pin because the presented leaf chains to a public CA, nor to reject the pinned leaf).
     interface PinSource {
         X509Certificate getPinnedCertificate();
+
+        /** Called when the presented leaf certificate differs from the stored pin. */
+        default void onCertificateMismatch() {}
     }
 
     static final class PinnedTrustManager implements X509TrustManager {
@@ -132,6 +151,7 @@ public class NvHTTP {
             // X509Certificate.equals compares the DER encoding, so any different leaf
             // (re-signed, rotated, or substituted by a proxy) is rejected.
             if (certs == null || certs.length == 0 || !certs[0].equals(pinned)) {
+                pin.onCertificateMismatch();
                 throw new CertificateException("Certificate mismatch");
             }
         }
@@ -203,6 +223,11 @@ public class NvHTTP {
         PinSource pinSource = new PinSource() {
             public X509Certificate getPinnedCertificate() {
                 return NvHTTP.this.serverCert;
+            }
+
+            @Override
+            public void onCertificateMismatch() {
+                pinMismatchObserved = true;
             }
         };
         trustManager = new PinnedTrustManager(defaultTrustManager, pinSource);
@@ -412,6 +437,17 @@ public class NvHTTP {
         }
     }
 
+    /**
+     * Explicit user-initiated (re)pairing only. The host's certificate is about to be fetched and
+     * pinned again by PairingManager, so reading the host version over plain HTTP before the new
+     * pin is installed is safe and allowed. Never use this for polling, streaming, app lists or
+     * any other automatic request: those must keep failing closed when the pin no longer matches.
+     */
+    public String getServerInfoForPairing(boolean likelyOnline) throws IOException, XmlPullParserException {
+        OkHttpClient client = likelyOnline ? httpClientLongConnectTimeout : httpClientShortConnectTimeout;
+        return openHttpConnectionToString(client, baseUrlHttp, "serverinfo");
+    }
+
     private static ComputerDetails.AddressTuple makeTuple(String address, int port) {
         if (address == null) {
             return null;
@@ -514,7 +550,16 @@ public class NvHTTP {
         if (requestBody == null) request = _builder.get().build();
         else request = _builder.post(requestBody).build();
 
-        Response response = performAndroidTlsHack(client).newCall(request).execute();
+        Response response;
+        try {
+            pinMismatchObserved = false;
+            response = performAndroidTlsHack(client).newCall(request).execute();
+        } catch (IOException e) {
+            if (pinMismatchObserved) {
+                throw new PinnedCertificateMismatchException(e);
+            }
+            throw e;
+        }
 
         ResponseBody body = response.body();
         

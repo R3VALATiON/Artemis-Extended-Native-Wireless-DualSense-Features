@@ -56,6 +56,25 @@ internal object DirectDualSenseBtSelector {
     }
 
     /**
+     * Evidence class of a candidate, for logs and diagnostics. Only "sony-vendor-product" is
+     * hardware-verified (active Sony InputDevice with DualSense vendor/product ids). Every
+     * "name-*" class is a heuristic: "Wireless Controller" in particular is also used by a
+     * DualShock 4 and third-party pads, so it must never be reported as a verified DualSense.
+     */
+    fun evidence(candidate: BtHidCandidate): String {
+        if (candidate.sonyDualSenseInput) return "sony-vendor-product"
+        val name = candidate.name?.trim()?.lowercase(Locale.US) ?: return "none"
+        if (name.isEmpty()) return "none"
+        if (name.contains("dualsense")) {
+            return if (name.contains("playstation")) "name-dualsense+playstation" else "name-dualsense"
+        }
+        if (name == "wireless controller" || name == "sony wireless controller")
+            return "name-legacy-wireless-controller"
+        if (name.contains("playstation")) return "name-playstation"
+        return "none"
+    }
+
+    /**
      * Highest scoring likely DualSense, or null when no device has any DualSense
      * evidence. Ties keep the first listed candidate (stable max).
      */

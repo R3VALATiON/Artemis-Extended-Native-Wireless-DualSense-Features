@@ -486,7 +486,9 @@ object DualSenseAudioBridge {
         audioConnection = null
     }
 
-    @JvmStatic fun diagnostics(): String {
+    // Snapshot under the same lock as receive()/stop(): those mutate audioReceiver counters
+    // and the route flags on other threads while the bridge popup reads them.
+    @JvmStatic @Synchronized fun diagnostics(): String {
         val native = if (usbRouteActive) DualSenseIsoNative.diagnostics() else longArrayOf(0, 0, 0, 0)
         val age = if (lastPacketAtMs == 0L) -1 else SystemClock.elapsedRealtime() - lastPacketAtMs
         return "mode=$mode packets=$packetsReceived lost=${audioReceiver.packetsLost} " +

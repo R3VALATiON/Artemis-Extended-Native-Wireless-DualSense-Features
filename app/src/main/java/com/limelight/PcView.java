@@ -157,6 +157,8 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     private final static int GAMESTREAM_EOL_ID = 11;
     private final static int OPEN_MANAGEMENT_PAGE_ID = 20;
     private final static int PAIR_ID_OTP = 21;
+    // Explicit re-pair after the host's certificate no longer matches our pin.
+    private final static int PAIR_ID_CERTIFICATE_CHANGED = 22;
 
     private void initializeViews() {
         setContentView(R.layout.activity_pc_view);
@@ -453,21 +455,34 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
         // Add a header with PC status details
         menu.clearHeader();
         String headerTitle = computer.details.name + " - ";
-        switch (computer.details.state)
-        {
-            case ONLINE:
-                headerTitle += getResources().getString(R.string.pcview_menu_header_online);
-                break;
-            case OFFLINE:
-                menu.setHeaderIcon(R.drawable.ic_pc_offline);
-                headerTitle += getResources().getString(R.string.pcview_menu_header_offline);
-                break;
-            case UNKNOWN:
-                headerTitle += getResources().getString(R.string.pcview_menu_header_unknown);
-                break;
+        if (computer.details.pinMismatch) {
+            headerTitle += getResources().getString(R.string.pcview_menu_header_certificate_changed);
+        }
+        else {
+            switch (computer.details.state)
+            {
+                case ONLINE:
+                    headerTitle += getResources().getString(R.string.pcview_menu_header_online);
+                    break;
+                case OFFLINE:
+                    menu.setHeaderIcon(R.drawable.ic_pc_offline);
+                    headerTitle += getResources().getString(R.string.pcview_menu_header_offline);
+                    break;
+                case UNKNOWN:
+                    headerTitle += getResources().getString(R.string.pcview_menu_header_unknown);
+                    break;
+            }
         }
 
         menu.setHeaderTitle(headerTitle);
+
+        // The host is reachable but presents a different certificate than the one pinned when
+        // it was paired (reinstall or re-pairing from another client). Keep every automatic
+        // request fail-closed, and offer an explicit re-pair that pins the new certificate.
+        if (computer.details.pinMismatch) {
+            menu.add(Menu.NONE, PAIR_ID_CERTIFICATE_CHANGED, 0,
+                    getResources().getString(R.string.pcview_menu_pair_certificate_changed));
+        }
 
         // Inflate the context menu
         if (computer.details.state == ComputerDetails.State.OFFLINE ||
@@ -513,7 +528,8 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
     }
 
     private void doPair(final ComputerDetails computer, String otp, String passphrase) {
-        if (computer.state == ComputerDetails.State.OFFLINE || computer.activeAddress == null) {
+        if ((computer.state == ComputerDetails.State.OFFLINE && !computer.pinMismatch) ||
+                computer.activeAddress == null) {
             Toast.makeText(PcView.this, getResources().getString(R.string.pair_pc_offline), Toast.LENGTH_SHORT).show();
             return;
         }
@@ -536,7 +552,20 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                     httpConn = new NvHTTP(ServerHelper.getCurrentAddressFromComputer(computer),
                             computer.httpsPort, managerBinder.getUniqueId(), computer.serverCert,
                             PlatformBinding.getCryptoProvider(PcView.this));
-                    if (httpConn.getPairState() == PairState.PAIRED) {
+                    String serverInfo;
+                    boolean certificateChanged = false;
+                    try {
+                        serverInfo = httpConn.getServerInfo(true);
+                    }
+                    catch (NvHTTP.PinnedCertificateMismatchException e) {
+                        // Only this explicit, user-initiated Pair may recover from a changed
+                        // host certificate. PairingManager fetches and pins the host's current
+                        // certificate next; the plain-HTTP serverinfo here is used solely to
+                        // learn the host version. Polling and streaming stay fail-closed.
+                        certificateChanged = true;
+                        serverInfo = httpConn.getServerInfoForPairing(true);
+                    }
+                    if (!certificateChanged && httpConn.getPairState(serverInfo) == PairState.PAIRED) {
                         // Don't display any toast, but open the app list
                         message = null;
                         success = true;
@@ -560,7 +589,7 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
 
                         PairingManager pm = httpConn.getPairingManager();
 
-                        PairState pairState = pm.pair(httpConn.getServerInfo(true), pinStr, passphrase);
+                        PairState pairState = pm.pair(serverInfo, pinStr, passphrase);
                         if (pairState == PairState.PIN_WRONG) {
                             message = getResources().getString(R.string.pair_incorrect_pin);
                         }
@@ -577,11 +606,16 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                         }
                         else if (pairState == PairState.PAIRED) {
                             // Just navigate to the app view without displaying a toast
-                            message = null;
+                            message = certificateChanged ?
+                                    getResources().getString(R.string.pair_certificate_changed_success) : null;
                             success = true;
 
                             // Pin this certificate for later HTTPS use
-                            managerBinder.getComputer(computer.uuid).serverCert = pm.getPairedCert();
+                            ComputerDetails pairedComputer = managerBinder.getComputer(computer.uuid);
+                            if (pairedComputer != null) {
+                                pairedComputer.serverCert = pm.getPairedCert();
+                                pairedComputer.pinMismatch = false;
+                            }
 
                             // Invalidate reachability information after pairing to force
                             // a refresh before reading pair state again
@@ -596,6 +630,8 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                     message = getResources().getString(R.string.error_unknown_host);
                 } catch (FileNotFoundException e) {
                     message = getResources().getString(R.string.error_404);
+                } catch (NvHTTP.PinnedCertificateMismatchException e) {
+                    message = getResources().getString(R.string.pair_certificate_changed_failed);
                 } catch (XmlPullParserException | IOException e) {
                     e.printStackTrace();
                     message = e.getMessage();
@@ -738,17 +774,26 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
                     httpConn = new NvHTTP(ServerHelper.getCurrentAddressFromComputer(computer),
                             computer.httpsPort, managerBinder.getUniqueId(), computer.serverCert,
                             PlatformBinding.getCryptoProvider(PcView.this));
-                    if (httpConn.getPairState() == PairState.PAIRED) {
-                        httpConn.unpair();
-                        if (httpConn.getPairState() == PairState.NOT_PAIRED) {
-                            message = getResources().getString(R.string.unpair_success);
+                    try {
+                        if (httpConn.getPairState() == PairState.PAIRED) {
+                            httpConn.unpair();
+                            if (httpConn.getPairState() == PairState.NOT_PAIRED) {
+                                message = getResources().getString(R.string.unpair_success);
+                            }
+                            else {
+                                message = getResources().getString(R.string.unpair_fail);
+                            }
                         }
                         else {
-                            message = getResources().getString(R.string.unpair_fail);
+                            message = getResources().getString(R.string.unpair_error);
                         }
                     }
-                    else {
-                        message = getResources().getString(R.string.unpair_error);
+                    catch (NvHTTP.PinnedCertificateMismatchException e) {
+                        // The host's certificate changed, so the pinned TLS check can no longer
+                        // tell us the pair state. Unpair itself is a plain-HTTP command; send
+                        // it rather than letting a stale pin lock the host out of the app.
+                        httpConn.unpair();
+                        message = getResources().getString(R.string.unpair_certificate_changed);
                     }
                 } catch (UnknownHostException e) {
                     message = getResources().getString(R.string.error_unknown_host);
@@ -802,6 +847,10 @@ public class PcView extends AppCompatActivity implements AdapterFragmentCallback
 
             case PAIR_ID_OTP:
                 doOTPPair(computer.details);
+                return true;
+
+            case PAIR_ID_CERTIFICATE_CHANGED:
+                doPair(computer.details, null, null);
                 return true;
 
             case UNPAIR_ID:
