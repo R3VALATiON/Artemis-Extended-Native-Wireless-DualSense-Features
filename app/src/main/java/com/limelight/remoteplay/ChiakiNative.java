@@ -168,6 +168,8 @@ public final class ChiakiNative {
 
     public static native void nativeGoHome(long handle);
 
+    public static native void nativeGotoBed(long handle);
+
     public static native void nativeRequestIdr(long handle);
 
     public static native boolean nativeWakeupLocal(@NonNull String host, @NonNull String registKeyHex, boolean isPs5);

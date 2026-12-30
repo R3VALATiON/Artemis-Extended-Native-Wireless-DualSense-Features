@@ -31,6 +31,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -39,6 +40,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -262,6 +264,12 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         }
 
         setContentView(buildLayout());
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                confirmDisconnect();
+            }
+        });
         enterImmersiveMode();
         if (inputManager != null) {
             inputManager.registerInputDeviceListener(this, main);
@@ -352,7 +360,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         psLp.setMarginEnd(dp(8));
         hudBar.addView(psBtn, psLp);
 
-        MaterialButton disconnectBtn = makeHudButton("Disconnect", v -> finish());
+        MaterialButton disconnectBtn = makeHudButton("Disconnect", v -> confirmDisconnect());
         disconnectBtn.setBackgroundTintList(ColorStateList.valueOf(0xFFB3261E));
         hudBar.addView(disconnectBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -391,7 +399,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         statusDetail.setGravity(Gravity.CENTER);
         statusOverlay.addView(statusDetail);
 
-        MaterialButton cancelBtn = makeHudButton("Cancel", v -> finish());
+        MaterialButton cancelBtn = makeHudButton("Cancel", v -> confirmDisconnect());
         LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cancelLp.topMargin = dp(16);
@@ -856,6 +864,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
                     break;
 
                 case ChiakiNative.EVENT_QUIT:
+                    streamConnected = false;
                     if (localAutoRegistStage && !TextUtils.isEmpty(registKeyHex) && !TextUtils.isEmpty(rpKeyBase64)) {
                         // PSN auto-registration succeeded; now switch to Local IP!
                         localAutoRegistStage = false;
@@ -1018,6 +1027,44 @@ public class RemotePlayStreamActivity extends AppCompatActivity
                     }
                 })
                 .setNegativeButton("Disconnect", (d, w) -> finish())
+                .show();
+    }
+
+    /**
+     * Asks before leaving a live Remote Play session (system Back, gesture Back or the
+     * HUD Disconnect / Cancel buttons). The optional checkbox sends Chiaki's GOTO_BED
+     * control message right before teardown, the same request the chiaki-ng desktop
+     * client uses to put a console into Rest Mode on disconnect.
+     */
+    private void confirmDisconnect() {
+        if (stopping || isFinishing()) return;
+        if (!streamConnected) {
+            finish();
+            return;
+        }
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(24);
+        body.setPadding(pad, dp(4), pad, 0);
+        CheckBox sleepCheck = new CheckBox(this);
+        sleepCheck.setText("Put console to sleep");
+        sleepCheck.setChecked(false);
+        body.addView(sleepCheck, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Disconnect from " + consoleName + "?")
+                .setMessage("Ends Remote Play on this device.")
+                .setView(body)
+                .setPositiveButton("Disconnect", (d, w) -> {
+                    if (sleepCheck.isChecked()) {
+                        synchronized (nativeHandleLock) {
+                            if (sessionHandle != 0L) ChiakiNative.nativeGotoBed(sessionHandle);
+                        }
+                        Toast.makeText(this, "Putting " + consoleName + " to sleep\u2026", Toast.LENGTH_SHORT).show();
+                    }
+                    finish();
+                })
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 

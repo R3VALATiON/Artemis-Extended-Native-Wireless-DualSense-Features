@@ -671,6 +671,14 @@ JNIEXPORT void JNICALL JNI_FN(nativeGoHome)(JNIEnv *env, jclass cls, jlong handl
 	chiaki_session_go_home(&ctx->session);
 }
 
+JNIEXPORT void JNICALL JNI_FN(nativeGotoBed)(JNIEnv *env, jclass cls, jlong handle)
+{
+	(void)env; (void)cls;
+	ArtemisChiakiSessionCtx *ctx = (ArtemisChiakiSessionCtx *)(intptr_t)handle;
+	if(!ctx || !ctx->session_initialized) return;
+	chiaki_session_goto_bed(&ctx->session);
+}
+
 JNIEXPORT void JNICALL JNI_FN(nativeRequestIdr)(JNIEnv *env, jclass cls, jlong handle)
 {
 	(void)env; (void)cls;
