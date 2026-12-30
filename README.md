@@ -76,9 +76,43 @@ Supports end-to-end DualSense features alongside [Apollo Extended](https://githu
 
 ## Credits
 
-- Based on [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) and paired with [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended/releases) ([Windows client](https://github.com/Taveszfito/moonlight-extended)).
-- Android wireless HID reference: **Idkiamaguy645** / [CloudPad-Android-Dualsense-Wireless](https://github.com/TechAntohere/CloudPad-Android-Dualsense-Wireless).
-- Companion bulk protocol reference: [SundayMoments/DS5_Bridge](https://github.com/SundayMoments/DS5_Bridge).
-- **Remote Play:** adapted from [Chiaki-NG (Android)](https://github.com/SalamiTheMan/chiaki-ng-android-extended) — SalamiTheMan — License: AGPL-3.0-only (with OpenSSL exception).
-- **Remote Play menu icon:** Simple Icons "Playstation" icon — [simpleicons.org](https://simpleicons.org/) — License: CC0-1.0 (public domain). Attribution appreciated but not required. **Trademark caveat:** CC0 does not grant trademark rights; "PlayStation"/"PS5" and console design are Sony trademarks — confirm trademark clearance before shipping.
-- **PSN / SIE registration:** Sony Interactive Entertainment — PSN OAuth2 endpoints and registration flow. Sony trademarks apply; client credentials embedded in the official app are obfuscation only.
+### Maintainer
+
+- **R3VALATiON** — this personal experimental fork (*Artemis DS Personal Test*): native DualSense audio/haptics bridge, Bluetooth HID and USB HCI work, PSN Remote Play integration and Android UI.
+
+### Streaming foundations
+
+- [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) and [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) — the Moonlight contributors. Low-latency streaming client and core (GPL-3.0). `moonlight-common-c` bundles [ENet](https://github.com/lsalzman/enet) by Lee Salzman (MIT) and Reed-Solomon FEC by Luigi Rizzo, Alain Knaff, Iwan Timmer and contributors (BSD-style).
+- [Artemis Android](https://github.com/ClassicOldSong/moonlight-android) — **ClassicOldSong** and contributors. The Extended Android client this fork is based on (GPL-3.0).
+- [Apollo Extended](https://github.com/Taveszfito/Apollo-Extended) and [Moonlight Extended](https://github.com/Taveszfito/moonlight-extended) — **Taveszfito**. Paired host and Windows client whose DualSense features this project works with.
+- [Sunshine](https://github.com/LizardByte/Sunshine) — **LizardByte** and contributors. Open-source streaming host compatible with this client (GPL-3.0).
+
+### DualSense & haptics
+
+- **Idkiamaguy645** / [CloudPad-Android-Dualsense-Wireless](https://github.com/TechAntohere/CloudPad-Android-Dualsense-Wireless) (published by **TechAntohere**; CloudPad contributors) — Android wireless DualSense HID reference.
+- [SundayMoments/DS5_Bridge](https://github.com/SundayMoments/DS5_Bridge) — companion bulk protocol reference for wired DS5_Bridge / Pico-style adapters.
+
+### PlayStation Remote Play
+
+- [Chiaki-NG](https://github.com/chiaki-ng/chiaki-ng) (`libchiaki`) — **the Chiaki-NG contributors**; next generation of Chiaki originally by **thestr4ng3r**. License: AGPL-3.0-only with the OpenSSL exception.
+- [Chiaki-NG (Android)](https://github.com/SalamiTheMan/chiaki-ng-android-extended) — **SalamiTheMan**. Android port and tuning from which our Remote Play flow and PSN sign-in are adapted. License: AGPL-3.0-only with the OpenSSL exception.
+- **Sony Interactive Entertainment** — PSN OAuth2 endpoints and the Remote Play console registration flow. PlayStation, PS4 and PS5 are trademarks of Sony Interactive Entertainment Inc.
+
+### Open-source libraries
+
+- **AndroidX** and **Material Components for Android** — Google and the Android open-source community. Apache-2.0.
+- **OpenSSL** — The OpenSSL Project / OpenSSL Software Foundation. Apache-2.0.
+- **Opus** — Xiph.Org Foundation and contributors. BSD-3-Clause.
+- **libcurl** — Daniel Stenberg and contributors. curl licence.
+- **json-c** — Eric Haszlakiewicz and contributors. MIT.
+- **miniupnpc** — Thomas Bernard and contributors. BSD-3-Clause.
+- **nanopb** — Petteri Aimonen. zlib.
+- **Jerasure** and **GF-Complete** — James S. Plank, Kevin M. Greenan, Ethan L. Miller and contributors. BSD-3-Clause.
+- **ENet** — Lee Salzman. MIT.
+- **Reed-Solomon FEC** (`fec.c` in moonlight-common-c) — Luigi Rizzo, Alain Knaff, Iwan Timmer and contributors. BSD-style.
+- **Simple Icons** — "Playstation" menu icon from [simpleicons.org](https://simpleicons.org/). CC0-1.0 (attribution appreciated but not required). Trademark caveat: CC0 does not grant trademark rights; "PlayStation"/"PS5" and console design are Sony trademarks — confirm trademark clearance before shipping.
+- **Google Material Design Icons** — Quick Menu vector icons prefixed `ic_qm_` are derived from Material Symbols / Material Design Icons (Google LLC, Apache-2.0). See [MATERIAL_ICONS_NOTICE.md](MATERIAL_ICONS_NOTICE.md).
+
+The same credits are available in the app under **Settings → Misc → Credits & licenses**.
+
+`BUILD_NOTICE.md` describes the unofficial personal-preview status of these builds; licence texts are in the repository (`LICENSE.txt`, plus the licence files bundled with each dependency).
