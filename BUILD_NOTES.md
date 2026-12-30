@@ -26,9 +26,10 @@ Every workflow run, downloaded artifact and build notice is labelled **Personal 
 - Galaxy Tab S6 SM-T860 (Android 16, arm64-v8a, installed `Artemis-v31.1.2-eclair-arm64-v8a-debug.apk`, 44,986,511 bytes, SHA-256 `a2256a95…5c8055b`, `adb install -r -t` → Success):
   - `dumpsys package` → versionCode 64, versionName `31.1.2-eclair`.
   - Visual checks on the same source immediately before the version bump: PcView long-press **Steve-PC** → rounded Material 3 "Steve-PC - Online" dialog (actions + Cancel); AppView long-press **Desktop** → rounded Material 3 "Desktop" dialog (actions + Cancel); **View Details** → rounded Material 3 details dialog with Help + tonal OK; Settings → Gamepad → Advanced → **Quick Menu shortcut** capture prompt → rounded Material 3 dialog ("Set Quick Menu shortcut", message, tonal Cancel), dismissed; checkbox restored to off.
+  - Exact v31.1.2 asset after the tablet display woke: PcView home and long-press **Steve-PC** -> rounded Material 3 "Steve-PC - Online" dialog (item list without Resume/Quit Session entries because the process was reinstalled by `adb install -r`); Cancel dismissed. Evidence: `artemis-context/validation/v31.1.2-eclair/07-final-apk-pcview.png` and `08-final-apk-pcview-context-material.png`.
   - PC stream via Sunshine (live desktop): Quick Menu → Advanced Menu → Select Mouse mode / Server Commands pages render; **Quit Session** returned to the app list cleanly; no `FATAL`.
   - Touchpad axis remap (`TabletTrackpadAxisFix`): 3 unit tests pass; the physical Book Cover Keyboard touchpad was not re-tested by automation after the patch — please confirm on the tablet.
-- Not validated: the shared tablet's display was off/dozing when the final version-bumped APK was installed, so no screenshot of the exact 31.1.2 asset; non-arm64 ABIs were not installed; Windows/Linux/Steam Deck clients were not rebuilt.
+- Not validated: the physical Book Cover Keyboard touchpad direction after the axis patch (unit tests pass); non-arm64 ABIs were not installed; Windows/Linux/Steam Deck clients were not rebuilt.
 - Evidence: `artemis-context/validation/v31.1.2-eclair/` and `artemis-context/logs/`.
 
 ## v31.1.1 validation (archived)
