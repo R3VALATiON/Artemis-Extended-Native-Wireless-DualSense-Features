@@ -72,6 +72,10 @@ public class PreferenceConfiguration {
     static final String AUDIO_CONFIG_PREF_STRING = "list_audio_config";
     private static final String USB_DRIVER_PREF_SRING = "checkbox_usb_driver";
     private static final String VIDEO_FORMAT_PREF_STRING = "video_format";
+    public static final String PS5_VIDEO_CODEC_PREF_STRING = "ps5_video_codec";
+    public static final String PS5_VIDEO_CODEC_AUTO = "auto";
+    public static final String PS5_VIDEO_CODEC_H264 = "h264";
+    public static final String PS5_VIDEO_CODEC_H265 = "h265";
     private static final String ONSCREEN_CONTROLLER_PREF_STRING = "checkbox_show_onscreen_controls";
     private static final String CHECKBOX_HIDE_OSC_WHEN_HAS_GAMEPAD = "checkbox_hide_osc_when_has_gamepad";
     private static final String ONLY_L3_R3_PREF_STRING = "checkbox_only_show_L3R3";
@@ -665,6 +669,20 @@ public class PreferenceConfiguration {
             // Should never get here
             return FormatOption.AUTO;
         }
+    }
+
+    /**
+     * Reads the PS5 Remote Play video codec choice: {@link #PS5_VIDEO_CODEC_AUTO},
+     * {@link #PS5_VIDEO_CODEC_H265} or {@link #PS5_VIDEO_CODEC_H264}. Unknown values
+     * fall back to {@link #PS5_VIDEO_CODEC_AUTO}.
+     */
+    public static String getPs5VideoCodecValue(Context context) {
+        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(context);
+        String value = prefs.getString(PS5_VIDEO_CODEC_PREF_STRING, PS5_VIDEO_CODEC_AUTO);
+        if (PS5_VIDEO_CODEC_H265.equals(value) || PS5_VIDEO_CODEC_H264.equals(value)) {
+            return value;
+        }
+        return PS5_VIDEO_CODEC_AUTO;
     }
 
     private static ScaleMode getVideoScaleMode(Context context) {

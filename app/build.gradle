@@ -12,8 +12,8 @@ android {
         minSdk 21
         targetSdk 34
 
-        versionName "31.0.0-danish"
-        versionCode = 60
+        versionName "31.0.1-danish"
+        versionCode = 61
         // Empty for normal builds; "native" or "bridge" for the two A/B test APKs.
         buildConfigField "String", "AB_MODE", "\"${project.findProperty('artemisAbMode') ?: ''}\""
 

@@ -1155,4 +1155,20 @@
     <string name="credits_notice">Artemis DS Personal Test is an unofficial personal fork and is not endorsed by any upstream project. Upstream authors retain credit and their original licence terms. Names and trademarks belong to their respective owners. Full notices and licence texts ship with the repository: LICENSE.txt, BUILD_NOTICE.md and MATERIAL_ICONS_NOTICE.md.</string>
     <string name="credits_open_github">Open full credits and notices on GitHub</string>
     <string name="credits_no_browser">No browser available to open this link.</string>
+
+    <!-- Settings sections -->
+    <string name="settings_section_pc_streaming">PC streaming</string>
+    <string name="settings_section_pc_streaming_summary">Moonlight, Apollo and Sunshine sessions</string>
+    <string name="settings_section_ps5_streaming">PS5 streaming</string>
+    <string name="settings_section_ps5_streaming_summary">Remote Play from your PlayStation console</string>
+    <string name="settings_section_app">App</string>
+    <string name="settings_section_app_summary">Interface, language and tools for this app</string>
+
+    <!-- PS5 Remote Play -->
+    <string name="category_ps5_streaming">Remote Play video</string>
+    <string name="title_ps5_video_codec">Video codec</string>
+    <string name="summary_ps5_video_codec">%1$s · used for the next PS5 Remote Play session</string>
+    <string name="ps5_video_codec_auto">Auto</string>
+    <string name="ps5_video_codec_h265">H.265 (HEVC)</string>
+    <string name="ps5_video_codec_h264">H.264 (AVC)</string>
 </resources>

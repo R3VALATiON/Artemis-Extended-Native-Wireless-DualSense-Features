@@ -707,8 +707,17 @@ public class StreamSettings extends AppCompatActivity {
             }
 
             String normalizedQuery = query == null ? "" : query.trim().toLowerCase(Locale.getDefault());
-            for (int i = 0; i < screen.getPreferenceCount(); i++) {
-                filterPreference(screen.getPreference(i), normalizedQuery);
+            // Walk from the bottom so each section heading can tell whether any of the
+            // settings below it is still visible after filtering.
+            boolean sectionHasVisibleSetting = false;
+            for (int i = screen.getPreferenceCount() - 1; i >= 0; i--) {
+                Preference preference = screen.getPreference(i);
+                if (preference instanceof SettingsSectionHeading) {
+                    preference.setVisible(sectionHasVisibleSetting);
+                    sectionHasVisibleSetting = false;
+                } else {
+                    sectionHasVisibleSetting |= filterPreference(preference, normalizedQuery);
+                }
             }
         }
 

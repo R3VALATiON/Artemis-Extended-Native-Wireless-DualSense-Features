@@ -54,6 +54,7 @@ import com.limelight.dualsense.DirectDualSenseBt;
 import com.limelight.dualsense.DualSenseBridge;
 import com.limelight.dualsense.DualSenseWiredOutput;
 import com.limelight.psn.PsnTokenProvider;
+import com.limelight.preferences.PreferenceConfiguration;
 
 /**
  * Fullscreen PlayStation Remote Play streaming activity powered by libchiaki.
@@ -237,8 +238,10 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         streamHeight = intent.getIntExtra(EXTRA_HEIGHT, 1080);
         streamFps = intent.getIntExtra(EXTRA_FPS, 60);
         streamBitrateKbps = intent.getIntExtra(EXTRA_BITRATE_KBPS, 15000);
-        int defaultCodec = (isPs5 && hasHardwareHevcDecoder())
-                ? ChiakiNative.CODEC_H265
+        // The codec setting only applies to PS5 Remote Play; PS4 sessions always use H.264.
+        int defaultCodec = isPs5
+                ? Ps5VideoCodec.resolve(PreferenceConfiguration.getPs5VideoCodecValue(this),
+                        hasHardwareHevcDecoder())
                 : ChiakiNative.CODEC_H264;
         streamCodec = intent.getIntExtra(EXTRA_CODEC, defaultCodec);
 

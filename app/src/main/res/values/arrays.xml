@@ -234,4 +234,16 @@
         <item>right</item>
     </string-array>
 
+
+    <!-- PS5 Remote Play video codec choices -->
+    <string-array name="ps5_video_codec_names">
+        <item>@string/ps5_video_codec_auto</item>
+        <item>@string/ps5_video_codec_h265</item>
+        <item>@string/ps5_video_codec_h264</item>
+    </string-array>
+    <string-array name="ps5_video_codec_values" translatable="false">
+        <item>auto</item>
+        <item>h265</item>
+        <item>h264</item>
+    </string-array>
 </resources>
