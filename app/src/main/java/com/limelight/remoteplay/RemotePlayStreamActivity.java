@@ -335,7 +335,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         hudBar.setVisibility(View.GONE);
 
         hudTitle = new TextView(this);
-        hudTitle.setText(consoleName + " Â· " + (MODE_LOCAL.equals(mode) ? "Local IP" : "PSN"));
+        hudTitle.setText(consoleName + " · " + (MODE_LOCAL.equals(mode) ? "Local IP" : "PSN"));
         hudTitle.setTextColor(0xFFFFFFFF);
         hudTitle.setTextSize(15);
         hudTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -387,7 +387,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         statusOverlay.addView(statusSpinner, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
         statusHeadline = new TextView(this);
-        statusHeadline.setText("Connecting to " + consoleName + "â€¦");
+        statusHeadline.setText("Connecting to " + consoleName + "…");
         statusHeadline.setTextColor(0xFFFFFFFF);
         statusHeadline.setTextSize(17);
         statusHeadline.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -396,7 +396,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         statusOverlay.addView(statusHeadline);
 
         statusDetail = new TextView(this);
-        statusDetail.setText("Preparing Remote Play sessionâ€¦");
+        statusDetail.setText("Preparing Remote Play session…");
         statusDetail.setTextColor(0xFFB8C0CC);
         statusDetail.setTextSize(13);
         statusDetail.setGravity(Gravity.CENTER);
@@ -621,7 +621,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         }
 
         // Refresh or retrieve valid PSN access token first
-        updateStatus("Refreshing PlayStation Network sessionâ€¦", "Authorizing with your PSN token (no 8-digit PIN needed)");
+        updateStatus("Refreshing PlayStation Network session…", "Authorizing with your PSN token (no 8-digit PIN needed)");
         tokenProvider.getValidTokensAsync(new PsnTokenProvider.PsnAuthListener() {
             @Override
             public void onPsnAuthenticated(PsnTokenProvider.PsnTokens tokens) {
@@ -643,13 +643,13 @@ public class RemotePlayStreamActivity extends AppCompatActivity
                     if (MODE_LOCAL.equals(mode)) {
                         // First auto-register over PSN (no 8-digit PIN), then connect directly over Local IP
                         localAutoRegistStage = true;
-                        updateStatus("Registering " + consoleName + " via PSNâ€¦",
+                        updateStatus("Registering " + consoleName + " via PSN…",
                                 "Obtaining console Remote Play key over PSN before connecting to " + hostIp);
                         startNativeSession(true, true, tokens.accessToken, clientDuid, accountIdB64);
                     } else {
                         // Direct PSN holepunch stream (auto-registers automatically on first connect)
                         localAutoRegistStage = false;
-                        updateStatus("Connecting to " + consoleName + " over PSNâ€¦",
+                        updateStatus("Connecting to " + consoleName + " over PSN…",
                                 "Waking console and establishing encrypted Remote Play session");
                         startNativeSession(true, false, tokens.accessToken, clientDuid, accountIdB64);
                     }
@@ -712,7 +712,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
     }
 
     private void wakeAndStartLocalSession() {
-        updateStatus("Waking " + consoleName + " on LANâ€¦",
+        updateStatus("Waking " + consoleName + " on LAN…",
                 "Sending Wake-on-LAN packet to " + hostIp + " and opening Local IP stream");
         new Thread(() -> {
             if (!TextUtils.isEmpty(hostIp) && !TextUtils.isEmpty(registKeyHex)) {
@@ -872,7 +872,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
                         // PSN auto-registration succeeded; now switch to Local IP!
                         localAutoRegistStage = false;
                         destroySessionAsync();
-                        updateStatus("Connecting over Local IP (" + hostIp + ")â€¦",
+                        updateStatus("Connecting over Local IP (" + hostIp + ")…",
                                 "PSN registration saved! Opening direct LAN stream");
                         wakeAndStartLocalSession();
                     } else {
@@ -925,8 +925,8 @@ public class RemotePlayStreamActivity extends AppCompatActivity
         LimeLog.i(TAG, "Saved PSN auto-registered credentials for " + resolvedName);
         main.post(() -> updateStatus("Console registered via PSN!",
                 localAutoRegistStage
-                        ? "Switching to Local IP (" + hostIp + ")â€¦"
-                        : "Starting PlayStation Remote Play streamâ€¦"));
+                        ? "Switching to Local IP (" + hostIp + ")…"
+                        : "Starting PlayStation Remote Play stream…"));
     }
 
     @Override
@@ -1005,7 +1005,7 @@ public class RemotePlayStreamActivity extends AppCompatActivity
                     || message.contains("HTTP code") || message.contains("failed") || message.contains("Failed")) {
                 main.post(() -> {
                     if (statusDetail != null && statusOverlay != null && statusOverlay.getVisibility() == View.VISIBLE) {
-                        statusDetail.setText(message.length() > 140 ? message.substring(0, 140) + "â€¦" : message);
+                        statusDetail.setText(message.length() > 140 ? message.substring(0, 140) + "…" : message);
                     }
                 });
             }

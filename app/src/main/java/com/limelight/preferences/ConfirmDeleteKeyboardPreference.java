@@ -14,7 +14,6 @@ import static com.limelight.binding.input.virtual_controller.keyboard.KeyBoardCo
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.preference.DialogPreference;
-import androidx.preference.PreferenceDialogFragmentCompat;
 import androidx.preference.PreferenceManager;
 
 public class ConfirmDeleteKeyboardPreference extends DialogPreference {
@@ -35,7 +34,7 @@ public class ConfirmDeleteKeyboardPreference extends DialogPreference {
         super(context);
     }
 
-    public static class DialogFragmentCompat extends PreferenceDialogFragmentCompat {
+    public static class DialogFragmentCompat extends MaterialPreferenceDialogFragment {
         public static DialogFragmentCompat newInstance(String key) {
             final DialogFragmentCompat fragment = new DialogFragmentCompat();
             final Bundle bundle = new Bundle(1);

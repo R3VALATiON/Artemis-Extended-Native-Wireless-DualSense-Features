@@ -63,7 +63,8 @@ import com.limelight.utils.UiHelper;
 import android.annotation.SuppressLint;
 import android.Manifest;
 import android.annotation.TargetApi;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.app.PictureInPictureParams;
 import android.app.Service;
 import android.content.ClipData;
@@ -2674,7 +2675,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         };
         int checkedItem = PreferenceConfiguration.VOLUME_BUTTON_MODE_WINDOWS.equals(prefConfig.volumeButtonMode) ? 1 : 0;
 
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.game_menu_volume_button_mode_title)
                 .setSingleChoiceItems(labels, checkedItem, (dialog, which) -> {
                     setVolumeButtonMode(values[which]);
@@ -4811,7 +4812,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
         final MouseModeOption[] optionArray = options.toArray(new MouseModeOption[0]);
 
-        new AlertDialog.Builder(context)
+        new MaterialAlertDialogBuilder(context)
                 .setTitle(getString(R.string.game_menu_select_mouse_mode))
                 .setItems(labels, (dialog, which) -> {
                     dialog.dismiss();
@@ -4948,7 +4949,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         } else {
             context = this;
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context);
         builder.setTitle(R.string.game_dialog_title_quit_confirm);
         builder.setMessage(R.string.game_dialog_message_quit_confirm);
 

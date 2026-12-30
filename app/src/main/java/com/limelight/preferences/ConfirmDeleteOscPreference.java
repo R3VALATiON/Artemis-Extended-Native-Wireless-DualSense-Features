@@ -12,7 +12,6 @@ import static com.limelight.binding.input.virtual_controller.VirtualControllerCo
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.preference.DialogPreference;
-import androidx.preference.PreferenceDialogFragmentCompat;
 
 public class ConfirmDeleteOscPreference extends DialogPreference {
     public ConfirmDeleteOscPreference(@NonNull Context context, @Nullable AttributeSet attrs, int defStyleAttr, int defStyleRes) {
@@ -31,7 +30,7 @@ public class ConfirmDeleteOscPreference extends DialogPreference {
         super(context);
     }
 
-    public static class DialogFragmentCompat extends PreferenceDialogFragmentCompat {
+    public static class DialogFragmentCompat extends MaterialPreferenceDialogFragment {
         public static DialogFragmentCompat newInstance(String key) {
             final DialogFragmentCompat fragment = new DialogFragmentCompat();
             final Bundle bundle = new Bundle(1);

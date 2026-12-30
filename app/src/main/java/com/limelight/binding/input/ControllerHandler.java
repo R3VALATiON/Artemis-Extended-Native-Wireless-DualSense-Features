@@ -2165,10 +2165,10 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     public static int dualSenseButtonFlags(DualSenseInput input) {
         int flags = 0;
         java.util.Set<String> pressed = input.getPressed();
-        if (pressed.contains("Ã—")) flags |= ControllerPacket.A_FLAG;
-        if (pressed.contains("â—‹")) flags |= ControllerPacket.B_FLAG;
-        if (pressed.contains("â–¡")) flags |= ControllerPacket.X_FLAG;
-        if (pressed.contains("â–³")) flags |= ControllerPacket.Y_FLAG;
+        if (pressed.contains("×")) flags |= ControllerPacket.A_FLAG;
+        if (pressed.contains("○")) flags |= ControllerPacket.B_FLAG;
+        if (pressed.contains("□")) flags |= ControllerPacket.X_FLAG;
+        if (pressed.contains("△")) flags |= ControllerPacket.Y_FLAG;
         if (pressed.contains("L1")) flags |= ControllerPacket.LB_FLAG;
         if (pressed.contains("R1")) flags |= ControllerPacket.RB_FLAG;
         if (pressed.contains("L3")) flags |= ControllerPacket.LS_CLK_FLAG;
@@ -2849,7 +2849,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                     return KeyEvent.KEYCODE_DPAD_UP;
                 case 545:
                     return KeyEvent.KEYCODE_DPAD_DOWN;
-                case 309://æˆªå›¾é”®
+                case 309://截图键
                     return KeyEvent.KEYCODE_BUTTON_MODE;
                 case 310:
                     return KeyEvent.KEYCODE_BUTTON_L1;

@@ -8,6 +8,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import androidx.preference.Preference;
 
 import com.limelight.R;
@@ -142,7 +143,7 @@ public class SeekBarPreference extends Preference
         }
         seekBar.setProgress(currentValue - minValue);
 
-        AlertDialog.Builder dialogBuilder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder dialogBuilder = new MaterialAlertDialogBuilder(context);
         dialogBuilder.setTitle(getTitle());
         dialogBuilder.setView(layout);
 

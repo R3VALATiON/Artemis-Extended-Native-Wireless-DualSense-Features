@@ -1,7 +1,8 @@
 package com.limelight;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
@@ -1519,7 +1520,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
         if (currentDialog != null) {
             currentDialog.dismiss();
         }
-        currentDialog = new AlertDialog.Builder(getThemedContext())
+        currentDialog = new MaterialAlertDialogBuilder(getThemedContext())
                 .setView(content)
                 .create();
         if (onDismiss != null) {
@@ -1946,7 +1947,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
             labels[i] = hiddenOptions.get(i).label;
         }
 
-        AlertDialog controllerDialog = new AlertDialog.Builder(getThemedContext())
+        AlertDialog controllerDialog = new MaterialAlertDialogBuilder(getThemedContext())
                 .setTitle(R.string.game_menu_edit_add_hidden)
                 .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
@@ -2510,7 +2511,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
             for (int i = 0; i < candidates.size(); i++) {
                 labels[i] = getControllerKbmSourceLabel(candidates.get(i));
             }
-            currentDialog = new AlertDialog.Builder(getThemedContext())
+            currentDialog = new MaterialAlertDialogBuilder(getThemedContext())
                     .setTitle(R.string.game_menu_gyro_add_activation_button)
                     .setItems(labels, (dialog, which) -> {
                         Set<String> updated = getGyroActivationSelection(
@@ -3367,7 +3368,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private void showControllerKbmAddButton(GameInputDevice device, ControllerKbmMapper mapper) {
-        AlertDialog dialog = new AlertDialog.Builder(getThemedContext())
+        AlertDialog dialog = new MaterialAlertDialogBuilder(getThemedContext())
                 .setTitle(R.string.game_menu_controller_kbm_add_button)
                 .setMessage(R.string.game_menu_controller_kbm_press_button)
                 .setNegativeButton(R.string.game_menu_cancel,
@@ -4014,7 +4015,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
         options.add(new MenuOption(MENU_SERVER_CMD, getString(R.string.game_menu_server_cmd), true, () -> {
             ArrayList<String> serverCmds = game.getServerCmds();
             if (serverCmds.isEmpty()) {
-                new AlertDialog.Builder(getThemedContext())
+                new MaterialAlertDialogBuilder(getThemedContext())
                         .setTitle(R.string.game_dialog_title_server_cmd_empty)
                         .setMessage(R.string.game_dialog_message_server_cmd_empty)
                         .show();
@@ -4290,7 +4291,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
             labels[i] = hiddenOptions.get(i).label;
         }
 
-        new AlertDialog.Builder(getThemedContext())
+        new MaterialAlertDialogBuilder(getThemedContext())
                 .setTitle(R.string.game_menu_edit_add_hidden)
                 .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
@@ -4312,7 +4313,7 @@ public class GameMenu implements Game.GameMenuCallbacks {
     }
 
     private void confirmResetQuickMenu(GameInputDevice device) {
-        new AlertDialog.Builder(getThemedContext())
+        new MaterialAlertDialogBuilder(getThemedContext())
                 .setTitle(R.string.game_menu_edit_reset)
                 .setMessage(R.string.game_menu_edit_reset_confirm)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {

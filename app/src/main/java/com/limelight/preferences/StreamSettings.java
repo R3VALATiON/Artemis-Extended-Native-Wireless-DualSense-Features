@@ -1462,6 +1462,10 @@ public class StreamSettings extends AppCompatActivity {
                 DialogFragment dialogFragment = ConfirmDeleteKeyboardPreference.DialogFragmentCompat.newInstance(preference.getKey());
                 dialogFragment.setTargetFragment(this, 0);
                 dialogFragment.show(getFragmentManager(), null);
+            } else if (preference instanceof ListPreference || preference instanceof EditTextPreference) {
+                DialogFragment dialogFragment = MaterialPreferenceDialogFragment.newInstance(preference.getKey());
+                dialogFragment.setTargetFragment(this, 0);
+                dialogFragment.show(getFragmentManager(), null);
             } else super.onDisplayPreferenceDialog(preference);
         }
 
