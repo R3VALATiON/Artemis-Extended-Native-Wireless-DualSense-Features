@@ -175,57 +175,26 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private static final int FIVE_FINGER_TAP_THRESHOLD = 300;
 
     private Handler timerHandler;
-    private final com.limelight.dualsense.NativeFeedbackPolicy nativeFeedbackPolicy =
-            new com.limelight.dualsense.NativeFeedbackPolicy();
     private volatile boolean nativeFeedbackConnectionPoor;
-    private boolean nativeFeedbackRequested;
-    private volatile int nativeFeedbackRequestId;
-    private long nativeFeedbackLastSentMs;
-    private long nativeFeedbackNextAttemptMs;
-    private volatile long nativeFeedbackLastAckMs;
-    private volatile boolean nativeFeedbackAckEnabled;
+    private final com.limelight.dualsense.NativeFeedbackTicker nativeFeedbackTicker =
+            new com.limelight.dualsense.NativeFeedbackTicker(
+                    MoonBridge::sendDualSenseFeedbackPolicy, DualSenseAudioBridge::setNetworkAllowed);
     private volatile int effectiveStreamBitrate;
-    private volatile boolean nativeFeedbackSuspended;
-    private volatile int nativeFeedbackGeneration;
     private final Runnable nativeFeedbackTick = new Runnable() {
         @Override public void run() {
-            int generation = nativeFeedbackGeneration;
-            if (!connected || nativeFeedbackSuspended || generation != nativeFeedbackGeneration) return;
+            int generation = nativeFeedbackTicker.generation();
+            if (!connected || nativeFeedbackTicker.isSuspended()) return;
             long now = android.os.SystemClock.elapsedRealtime();
             android.content.SharedPreferences prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(Game.this);
             String mode = prefs.getString(com.limelight.dualsense.NativeFeedbackPolicy.MODE_PREF, "auto");
             long info = MoonBridge.getEstimatedRttInfo();
             int rtt = info == -1 ? -1 : (int) (info >>> 32);
-            boolean enabled = nativeFeedbackPolicy.evaluate(mode,
+            if (nativeFeedbackTicker.tick(generation, true, now, mode,
                     prefs.getBoolean(com.limelight.dualsense.NativeFeedbackPolicy.NATIVE_CONTROLLER_PREF, true),
                     !"off".equals(prefConfig.dualSenseAudioMode), effectiveStreamBitrate,
-                    nativeFeedbackConnectionPoor, rtt, now);
-            // A desired-state change invalidates any old enabled ACK before the
-            // send can be blocked or delayed. A fresh ACK for the new request is
-            // required; same-state 2 s renewals keep the current admission.
-            if (enabled != nativeFeedbackRequested) {
-                nativeFeedbackAckEnabled = false;
-                nativeFeedbackLastAckMs = 0;
+                    nativeFeedbackConnectionPoor, rtt)) {
+                timerHandler.postDelayed(this, 500);
             }
-            if (now >= nativeFeedbackNextAttemptMs &&
-                    (now - nativeFeedbackLastSentMs >= 2000 || enabled != nativeFeedbackRequested)) {
-                int requestId = (nativeFeedbackRequestId + 1) & 0xffff;
-                if (MoonBridge.sendDualSenseFeedbackPolicy(enabled, requestId) > 0) {
-                    nativeFeedbackRequested = enabled;
-                    nativeFeedbackRequestId = requestId;
-                    nativeFeedbackLastSentMs = now;
-                }
-                // Failed sends do not advance the request ID/state; retry with
-                // a bounded two-second backoff instead of pretending success.
-                nativeFeedbackNextAttemptMs = now + 2000;
-            }
-            if (nativeFeedbackSuspended || generation != nativeFeedbackGeneration) {
-                DualSenseAudioBridge.setNetworkAllowed(false);
-                return;
-            }
-            DualSenseAudioBridge.setNetworkAllowed(enabled && nativeFeedbackAckEnabled &&
-                    now - nativeFeedbackLastAckMs < 6000);
-            timerHandler.postDelayed(this, 500);
         }
     };
 
@@ -244,15 +213,14 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             DualSenseAudioBridge.setNetworkAllowed(false);
         }
         timerHandler.removeCallbacks(nativeFeedbackTick);
-        if (connected && !nativeFeedbackSuspended) timerHandler.post(nativeFeedbackTick);
+        if (connected && !nativeFeedbackTicker.isSuspended()) timerHandler.post(nativeFeedbackTick);
     }
 
     public String nativeFeedbackTrafficStatus() {
-        if (nativeFeedbackRequested && (nativeFeedbackLastAckMs == 0 ||
-                android.os.SystemClock.elapsedRealtime() - nativeFeedbackLastAckMs >= 6000)) {
+        if (nativeFeedbackTicker.isWaitingForHostAck(android.os.SystemClock.elapsedRealtime())) {
             return "Waiting for compatible Apollo host";
         }
-        return nativeFeedbackPolicy.reason();
+        return nativeFeedbackTicker.reason();
     }
 
     public void cycleNativeFeedbackTraffic() {
@@ -4009,8 +3977,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     }
 
     private void stopConnection() {
-        nativeFeedbackGeneration++;
-        nativeFeedbackSuspended = true;
+        nativeFeedbackTicker.suspend();
         timerHandler.removeCallbacks(nativeFeedbackTick);
         DualSenseAudioBridge.setNetworkAllowed(false);
         if (connecting || connected) {
@@ -4127,8 +4094,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     public void connectionTerminated(final int errorCode) {
-        nativeFeedbackGeneration++;
-        nativeFeedbackSuspended = true;
+        nativeFeedbackTicker.suspend();
         timerHandler.removeCallbacks(nativeFeedbackTick);
         DualSenseAudioBridge.setNetworkAllowed(false);
         DualSenseAudioBridge.stop();
@@ -4258,12 +4224,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
                 connected = true;
                 connecting = false;
-                nativeFeedbackGeneration++;
-                nativeFeedbackSuspended = false;
-                nativeFeedbackPolicy.reset();
-                nativeFeedbackLastAckMs = nativeFeedbackLastSentMs = 0;
-                nativeFeedbackNextAttemptMs = 0;
-                nativeFeedbackAckEnabled = false;
+                nativeFeedbackTicker.onConnected();
                 timerHandler.removeCallbacks(nativeFeedbackTick);
                 timerHandler.post(nativeFeedbackTick);
                 startClientMicrophoneCapture();
@@ -4443,9 +4404,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         if ((eventFlags & 0xff) == 0x40 && (typeLeft & 0xff) == 0x42 && (typeRight & 0xff) == 0x57 &&
                 left != null && left.length >= 6 && left[0] == 0x50 && left[1] == 1) {
             int request = (left[4] & 255) | ((left[5] & 255) << 8);
-            if (request == nativeFeedbackRequestId && left[3] == 0) {
-                nativeFeedbackAckEnabled = left[2] != 0;
-                nativeFeedbackLastAckMs = android.os.SystemClock.elapsedRealtime();
+            if (left[3] == 0) {
+                nativeFeedbackTicker.onAck(request, left[2] != 0,
+                        android.os.SystemClock.elapsedRealtime());
             }
             return;
         }
