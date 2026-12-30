@@ -109,8 +109,29 @@ endif()
 # auto-registration, RUDP, Takion/Senkusha streaming, hardware video
 # decode via AMediaCodec, Oboe audio output, and local PIN regist).
 # ------------------------------------------------------------------
-set(CHIAKI_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../../artemis-context/external/chiaki-ng")
-set(CHIAKI_DEPS_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../../artemis-context/external/chiaki-deps")
+# Chiaki-NG is AGPL-3.0-only with the OpenSSL exception. Its source is NOT
+# vendored in this repository; the exact upstream commit, the local patches and
+# the fetch helper are documented in third-party/chiaki-ng/README.md and
+# LICENSES/README.md. Override the locations with the CHIAKI_ROOT /
+# CHIAKI_DEPS_ROOT environment variables or Gradle -P properties, e.g.
+#   ./gradlew :app:assembleNonRoot_gameDebug -PCHIAKI_ROOT=C:/src/chiaki-ng
+# The default keeps the original workspace-local checkout layout.
+if(NOT CHIAKI_ROOT)
+    if(DEFINED ENV{CHIAKI_ROOT} AND NOT "$ENV{CHIAKI_ROOT}" STREQUAL "")
+        set(_chiaki_root_default "$ENV{CHIAKI_ROOT}")
+    else()
+        set(_chiaki_root_default "${CMAKE_CURRENT_LIST_DIR}/../../../../../../artemis-context/external/chiaki-ng")
+    endif()
+    set(CHIAKI_ROOT "${_chiaki_root_default}" CACHE PATH "Chiaki-NG source tree (AGPL-3.0-only with OpenSSL exception)")
+endif()
+if(NOT CHIAKI_DEPS_ROOT)
+    if(DEFINED ENV{CHIAKI_DEPS_ROOT} AND NOT "$ENV{CHIAKI_DEPS_ROOT}" STREQUAL "")
+        set(_chiaki_deps_default "$ENV{CHIAKI_DEPS_ROOT}")
+    else()
+        set(_chiaki_deps_default "${CMAKE_CURRENT_LIST_DIR}/../../../../../../artemis-context/external/chiaki-deps")
+    endif()
+    set(CHIAKI_DEPS_ROOT "${_chiaki_deps_default}" CACHE PATH "Chiaki-NG extra dependency source trees (json-c, miniupnpc)")
+endif()
 get_filename_component(CHIAKI_ROOT "${CHIAKI_ROOT}" ABSOLUTE)
 get_filename_component(CHIAKI_DEPS_ROOT "${CHIAKI_DEPS_ROOT}" ABSOLUTE)
 

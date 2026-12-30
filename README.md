@@ -120,4 +120,4 @@ Supports end-to-end DualSense features alongside [Apollo Extended](https://githu
 
 The same credits are available in the app under **Settings → Misc → Credits & licenses**.
 
-`BUILD_NOTICE.md` describes the unofficial personal-preview status of these builds; licence texts are in the repository (`LICENSE.txt`, plus the licence files bundled with each dependency).
+`BUILD_NOTICE.md` describes the unofficial personal-preview status of these builds. This repository is **GPL-3.0** (`LICENSE.txt`); the verbatim GPL-3.0 and AGPL-3.0-only-OpenSSL (Chiaki-NG) texts, the curl licence and the component → licence map are in [`LICENSES/`](LICENSES/README.md). Chiaki-NG's exact upstream revision, dependency pins and our local patches are documented in [`third-party/chiaki-ng/`](third-party/chiaki-ng/README.md); releases that ship a Remote Play APK also carry a corresponding-source archive on the same release page.

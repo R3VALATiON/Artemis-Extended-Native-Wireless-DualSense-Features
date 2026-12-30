@@ -1152,7 +1152,7 @@
     <string name="credits_heading">Credits &amp; licenses</string>
     <string name="credits_subtitle">People and open-source projects behind Artemis</string>
     <string name="credits_back">Navigate up</string>
-    <string name="credits_notice">Artemis DS Personal Test is an unofficial personal fork and is not endorsed by any upstream project. Upstream authors retain credit and their original licence terms. Names and trademarks belong to their respective owners. Full notices and licence texts ship with the repository: LICENSE.txt, BUILD_NOTICE.md and MATERIAL_ICONS_NOTICE.md.</string>
+    <string name="credits_notice">Artemis DS Personal Test is an unofficial personal fork and is not endorsed by any upstream project. Upstream authors retain credit and their original licence terms. Names and trademarks belong to their respective owners. Full notices and licence texts ship with the repository: LICENSE.txt (GPL-3.0), LICENSES/ (including AGPL-3.0-only-OpenSSL for Chiaki-NG and the curl licence), BUILD_NOTICE.md and MATERIAL_ICONS_NOTICE.md. Chiaki-NG and our patches are pinned in third-party/chiaki-ng/.</string>
     <string name="credits_open_github">Open full credits and notices on GitHub</string>
     <string name="credits_no_browser">No browser available to open this link.</string>
 
