@@ -20,6 +20,7 @@ A persistent **Remote Play** grid item (flat white PS5 system icon) appears on t
 - **Harvesting the sign-in key:** when Sony finishes, the browser lands on `remoteplay.dl.playstation.net/remoteplay/redirect?code=…`. Android cannot route that HTTPS URL back to Artemis automatically, so capture it with the **✓ action button in the Custom Tab toolbar**, with browser **Share → Artemis**, or by pasting the redirect URL into Artemis. Artemis exchanges the code for PSN tokens automatically.
 - Tokens live in **AndroidX EncryptedSharedPreferences** backed by the **Android Keystore** (AES-GCM); the PSN Account ID is derived from the token response, so you sign in once and never re-enter an 8-digit PIN.
 - A stable device identifier (`duid`) is generated once and sent with the OAuth request — Sony's PSN signaling WebSocket requires it (it answers `403` without it).
+- The Moonlight **client private key** (`client.key`) is sealed with **AES-256-GCM under a non-exportable Android Keystore key** (`artemis_credential_vault_v1`). Keys written by older builds are migrated on first load; on Android 5.x (no Keystore AES API) the key remains in app-private plaintext storage.
 
 ### Linked consoles → tap → connect with the PSN token (no 8-digit code)
 
