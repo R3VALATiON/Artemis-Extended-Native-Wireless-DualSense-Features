@@ -267,7 +267,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     public NvConnection conn;
     private SpinnerDialog spinner;
     private boolean displayedFailureDialog = false;
-    private boolean connecting = false;
+    private volatile boolean connecting = false;
+    private volatile boolean destroyed = false;
     public boolean connected = false;
     private boolean autoEnterPip = false;
     private boolean surfaceCreated = false;
@@ -1027,9 +1028,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         //streamContainer.getHolder().addCallback(this);
 
         streamContainer.setOnSurfaceAvailable(() -> {
-            if (!attemptedConnection) {
+            if (!attemptedConnection && !destroyed) {
                 LimeLog.info("Surface is available, starting connection...");
                 attemptedConnection = true;
+                // From here until connectionStarted()/stopConnection() the
+                // Activity has an in-flight connection that Back/Home must cancel.
+                connecting = true;
 
                 // Der Decoder erhält die jeweils aktive Oberfläche vom Container
                 decoderRenderer.setRenderTarget(streamContainer.getSurface());
@@ -1866,6 +1870,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         super.onDestroy();
 
         instance = null;
+        destroyed = true;
+        // onStop() normally cancels the connection, but onDestroy() can be
+        // reached without it. Never leave the start worker or native stream
+        // running for an Activity that no longer exists.
+        if (connecting || connected) {
+            stopConnection();
+        }
         timerHandler.removeCallbacksAndMessages(null);
 
         if (prefConfig.enableFullExDisplay) handleDisplayRemoved();
@@ -3965,6 +3976,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (destroyed || !connecting) {
+                    return;
+                }
                 if (spinner != null) {
                     spinner.setMessage(getResources().getString(R.string.conn_starting) + " " + stage);
                 }
@@ -4018,6 +4032,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     public boolean stageFailed(final String stage, final int portFlags, final int errorCode) {
+        if (destroyed || !connecting) {
+            // The user already backed out (or the Activity is gone); a retry
+            // would start an orphaned connection.
+            return false;
+        }
+
         // Perform a connection test if the failure could be due to a blocked port
         // This does network I/O, so don't do it on the main thread.
         final int portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443, portFlags);
@@ -4094,6 +4114,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     public void connectionTerminated(final int errorCode) {
+        if (destroyed) {
+            // onStop()/onDestroy() already requested teardown. Do not run port
+            // tests or show dialogs through a destroyed Activity.
+            return;
+        }
         nativeFeedbackTicker.suspend();
         timerHandler.removeCallbacks(nativeFeedbackTick);
         DualSenseAudioBridge.setNetworkAllowed(false);
@@ -4217,6 +4242,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (destroyed || !connecting) {
+                    // The Activity was torn down (or the user cancelled) after
+                    // the native stream reported readiness. Never re-arm
+                    // timers, microphone capture or the USB driver on a dead Game.
+                    return;
+                }
                 if (spinner != null) {
                     spinner.dismiss();
                     spinner = null;
@@ -4265,13 +4296,18 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 if (prefConfig.preventPacketLoss) {
                     timerHandler.postDelayed(backgroundPing, 1000);
                 }
+
+                if (prefConfig.usbDriver) {
+                    // Start the USB driver from the same guarded path as the
+                    // rest of the connection state.
+                    bindService(new Intent(Game.this, UsbDriverService.class),
+                            usbDriverServiceConnection, Service.BIND_AUTO_CREATE);
+                }
             }
         });
 
-        if (prefConfig.usbDriver) {
-            // Start the USB driver
-            bindService(new Intent(this, UsbDriverService.class),
-                    usbDriverServiceConnection, Service.BIND_AUTO_CREATE);
+        if (destroyed) {
+            return;
         }
 
         // Report this shortcut being used (off the main thread to prevent ANRs)
@@ -4347,6 +4383,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (destroyed) {
+                    return;
+                }
                 Toast.makeText(Game.this, message, Toast.LENGTH_LONG).show();
             }
         });
@@ -4358,6 +4397,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    if (destroyed) {
+                        return;
+                    }
                     Toast.makeText(Game.this, message, Toast.LENGTH_LONG).show();
                 }
             });
@@ -4506,7 +4548,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             // Let the decoder know immediately that the surface is gone
             decoderRenderer.prepareForStop();
 
-            if (connected) {
+            if (connecting || connected) {
                 stopConnection();
             }
         }

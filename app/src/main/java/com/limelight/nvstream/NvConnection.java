@@ -49,6 +49,11 @@ public class NvConnection {
     private String uniqueId;
     private ConnectionContext context;
     private static Semaphore connectionAllowed = new Semaphore(1);
+    // Cancellation and ownership of the connection slot share this lock so
+    // stop() and the start worker can never both (or neither) release it.
+    private final Object connectionStateLock = new Object();
+    private boolean connectionSlotHeld = false;
+    private volatile boolean startCancelled = false;
     private final boolean isMonkey;
     private final Context appContext;
 
@@ -90,6 +95,15 @@ public class NvConnection {
     }
 
     public void stop() {
+        boolean releaseSlot;
+        synchronized (connectionStateLock) {
+            // Invalidate a start worker that is still in the HTTP handshake or
+            // waiting for the connection slot.
+            startCancelled = true;
+            releaseSlot = connectionSlotHeld;
+            connectionSlotHeld = false;
+        }
+
         // Interrupt any pending connection. This is thread-safe.
         MoonBridge.interruptConnection();
 
@@ -100,8 +114,12 @@ public class NvConnection {
             MoonBridge.cleanupBridge();
         }
 
-        // Now a pending connection can be processed
-        connectionAllowed.release();
+        // Only the owner of the slot may return it. A cancelled start worker
+        // that never acquired the slot must not add an extra permit.
+        if (releaseSlot) {
+            // Now a pending connection can be processed
+            connectionAllowed.release();
+        }
     }
 
     private InetAddress resolveServerAddress() throws IOException {
@@ -222,7 +240,7 @@ public class NvConnection {
         return StreamConfiguration.STREAM_CFG_AUTO;
     }
     
-    private boolean startApp() throws XmlPullParserException, IOException
+    protected boolean startApp() throws XmlPullParserException, IOException
     {
         NvHTTP h = new NvHTTP(context.serverAddress, context.httpsPort, uniqueId, context.serverCert, cryptoProvider);
 
@@ -390,6 +408,10 @@ public class NvConnection {
 
     public void start(final AudioRenderer audioRenderer, final VideoDecoderRenderer videoDecoderRenderer, final NvConnectionListener connectionListener)
     {
+        synchronized (connectionStateLock) {
+            connectionSlotHeld = false;
+            startCancelled = false;
+        }
         new Thread(new Runnable() {
             public void run() {
                 context.connListener = connectionListener;
@@ -402,11 +424,14 @@ public class NvConnection {
                 int tryCount = 0;
 
                 do {
+                    if (startCancelled) {
+                        return;
+                    }
                     boolean retry = false;
                     try {
                         if (!startApp()) {
                             retry = context.connListener.stageFailed(appName, 0, 0);
-                            if (!retry) {
+                            if (!retry || startCancelled) {
                                 return;
                             }
                         }
@@ -415,28 +440,34 @@ public class NvConnection {
                         e.printStackTrace();
                         context.connListener.displayMessage(e.getMessage());
                         retry = context.connListener.stageFailed(appName, 0, e.getErrorCode());
-                        if (!retry) {
+                        if (!retry || startCancelled) {
                             return;
                         }
                     } catch (XmlPullParserException | IOException e) {
                         e.printStackTrace();
                         context.connListener.displayMessage(e.getMessage());
                         retry = context.connListener.stageFailed(appName, MoonBridge.ML_PORT_FLAG_TCP_47984 | MoonBridge.ML_PORT_FLAG_TCP_47989, tryCount < 2 ? 0 : -408);
-                        if (!retry) {
+                        if (!retry || startCancelled) {
                             return;
                         }
                     }
 
-                    if (!retry) break;
+                    if (!retry || startCancelled) break;
                     tryCount += 1;
 
                     try {
                         sleep(2000);
                     } catch (InterruptedException e) {
+                        if (startCancelled) {
+                            return;
+                        }
                         throw new RuntimeException(e);
                     }
                 } while (tryCount < 5);
 
+                if (startCancelled) {
+                    return;
+                }
                 if (tryCount >= 5) {
                     context.connListener.stageFailed(appName, 0, -408);
                     return;
@@ -450,14 +481,30 @@ public class NvConnection {
                 try {
                     connectionAllowed.acquire();
                 } catch (InterruptedException e) {
-                    context.connListener.displayMessage(e.getMessage());
-                    context.connListener.stageFailed(appName, 0, 0);
+                    if (!startCancelled) {
+                        context.connListener.displayMessage(e.getMessage());
+                        context.connListener.stageFailed(appName, 0, 0);
+                    }
                     return;
+                }
+
+                synchronized (connectionStateLock) {
+                    if (startCancelled) {
+                        // stop() ran while we were waiting. It could not release
+                        // a slot we had not taken yet, so return our own permit.
+                        connectionAllowed.release();
+                        return;
+                    }
+                    connectionSlotHeld = true;
                 }
 
                 // Moonlight-core is not thread-safe with respect to connection start and stop, so
                 // we must not invoke that functionality in parallel.
                 synchronized (MoonBridge.class) {
+                    if (startCancelled) {
+                        // stop() owns the slot flag now and returns it itself.
+                        return;
+                    }
                     MoonBridge.setupBridge(videoDecoderRenderer, audioRenderer, connectionListener);
                     int ret = MoonBridge.startConnection(context.serverAddress.address,
                             context.serverAppVersion, context.serverGfeVersion, context.rtspSessionUrl,
@@ -476,7 +523,14 @@ public class NvConnection {
                         // LiStartConnection() failed, so the caller is not expected
                         // to stop the connection themselves. We need to release their
                         // semaphore count for them.
-                        connectionAllowed.release();
+                        boolean release;
+                        synchronized (connectionStateLock) {
+                            release = connectionSlotHeld;
+                            connectionSlotHeld = false;
+                        }
+                        if (release) {
+                            connectionAllowed.release();
+                        }
                         return;
                     }
                 }
