@@ -153,8 +153,8 @@ class DirectDualSenseBtHidBridge(context: Context)
     private var statusListener: (() -> Unit)? = null
     private var profileProxy: BluetoothProfile? = null
     private var proxyRequested = false
-    private var connectedDevices: List<BluetoothDevice> = emptyList()
     private var selectedDevice: BluetoothDevice? = null
+    private var connectedDualSenseDevices = 0
     private var hiddenApiReady = false
     private var hidHostClass: Class<*>? = null
     private var setReportMethod: Method? = null
@@ -274,7 +274,7 @@ class DirectDualSenseBtHidBridge(context: Context)
             proxyReady = profileProxy != null,
             permissionGranted = permissionGranted,
             connectedDeviceName = selectedDevice?.displayName(),
-            connectedDeviceCount = connectedDevices.size,
+            connectedDeviceCount = connectedDualSenseDevices,
             setReportReady = setReportMethod != null || setReportBytesMethod != null,
             sendDataReady = sendDataMethod != null || sendDataBytesMethod != null,
             getReportReady = getReportMethod != null,
@@ -309,7 +309,7 @@ class DirectDualSenseBtHidBridge(context: Context)
         return TransportDiagnostics(
             selectedDeviceName = device?.displayName(),
             selectedDeviceAddress = runCatching { device?.address }.getOrNull(),
-            connectedDeviceCount = connectedDevices.size,
+            connectedDeviceCount = connectedDualSenseDevices,
             cachedTransportMode = cachedTransportMode?.transportName,
             sendDataRawReady = sendDataBytesMethod != null,
             sendDataHexReady = sendDataMethod != null,
@@ -747,17 +747,25 @@ class DirectDualSenseBtHidBridge(context: Context)
                     appendLog("connectedDevices failed: ${lastError}")
                 emptyList()
             }
-        connectedDevices = devices
-        selectedDevice = pickLikelyDualSense(devices) ?: devices.firstOrNull()
+        val candidates = dualSenseCandidates(devices)
+        connectedDualSenseDevices = candidates.count { DirectDualSenseBtSelector.score(it.second) > 0 }
+        val best = DirectDualSenseBtSelector.pick(candidates.map { it.second })
+        selectedDevice = best?.let { winner -> candidates.first { it.second == winner }.first }
         if(logChanges)
         {
             if(devices.isNotEmpty())
                 appendLog("Connected HID devices: ${devices.joinToString("; ") { it.displayName() }}")
             appendLog(
-                if(selectedDevice != null)
-                    "Selected HID device: ${selectedDevice!!.displayName()} (${devices.size} connected)"
-                else
-                    "No connected HID devices visible"
+                when
+                {
+                    selectedDevice != null ->
+                        "Selected HID device: ${selectedDevice!!.displayName()} (${devices.size} connected, " +
+                            "$connectedDualSenseDevices DualSense-like)"
+                    devices.isEmpty() -> "No connected HID devices visible"
+                    else ->
+                        "No connected DualSense-like HID device found " +
+                            "(${devices.size} other HID device(s) connected)"
+                }
             )
         }
     }
@@ -1101,24 +1109,30 @@ class DirectDualSenseBtHidBridge(context: Context)
         return normalized
     }
 
-    private fun pickLikelyDualSense(devices: List<BluetoothDevice>): BluetoothDevice?
+    /**
+     * Scores every connected HID device. There is deliberately no "first listed
+     * device" fallback: an unrelated HID device must never become the output target.
+     */
+    private fun dualSenseCandidates(
+        devices: List<BluetoothDevice>,
+    ): List<Pair<BluetoothDevice, BtHidCandidate>>
     {
-        val activeInputAddresses = activeDualSenseInputBluetoothAddresses()
-        return devices.maxByOrNull { device ->
-            var score = 0
-            val name = device.safeName()
-            if(device.address?.uppercase(Locale.US) in activeInputAddresses)
-                score += 1000
-            if(name.contains("dualsense", ignoreCase = true))
-                score += 100
-            if(name.contains("wireless controller", ignoreCase = true))
-                score += 90
-            if(name.contains("playstation", ignoreCase = true))
-                score += 50
-            score
+        val activeSonyAddresses = activeDualSenseInputBluetoothAddresses()
+        return devices.map { device ->
+            val address = runCatching { device.address }.getOrNull()?.uppercase(Locale.US)
+            device to BtHidCandidate(
+                address = address,
+                name = device.safeName(),
+                sonyDualSenseInput = address != null && address in activeSonyAddresses,
+            )
         }
     }
 
+    /**
+     * Bluetooth addresses of active InputDevices that are provably Sony DualSense
+     * family hardware (vendor 0x054c, product 0x0ce6 DualSense / 0x0df2 DualSense Edge).
+     * Other gamepads and unrelated HID devices are no longer counted as evidence.
+     */
     private fun activeDualSenseInputBluetoothAddresses(): Set<String>
     {
         val addresses = LinkedHashSet<String>()
@@ -1126,15 +1140,7 @@ class DirectDualSenseBtHidBridge(context: Context)
             for(deviceId in InputDevice.getDeviceIds())
             {
                 val inputDevice = InputDevice.getDevice(deviceId) ?: continue
-                val name = inputDevice.name ?: ""
-                val sources = inputDevice.sources
-                val isController =
-                    sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
-                        sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
-                val isLikelyDualSense =
-                    name.contains("dualsense", ignoreCase = true) ||
-                        name.contains("wireless controller", ignoreCase = true)
-                if(!isController && !isLikelyDualSense)
+                if(!DirectDualSenseBtSelector.isSonyDualSenseIdentity(inputDevice.vendorId, inputDevice.productId))
                     continue
 
                 val match = INPUT_DEVICE_BLUETOOTH_ADDRESS_REGEX.find(inputDevice.toString()) ?: continue
@@ -1233,8 +1239,8 @@ class DirectDualSenseBtHidBridge(context: Context)
     {
         profileProxy = null
         proxyRequested = false
-        connectedDevices = emptyList()
         selectedDevice = null
+        connectedDualSenseDevices = 0
         hidHostClass = null
         setReportMethod = null
         sendDataMethod = null
@@ -1331,7 +1337,5 @@ class DirectDualSenseBtHidBridge(context: Context)
         }
     }
 }
-
-
 
 
