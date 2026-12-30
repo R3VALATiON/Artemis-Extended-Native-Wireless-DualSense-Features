@@ -14,11 +14,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.os.Handler;
 import android.os.Vibrator;
 
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
@@ -54,6 +54,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.google.android.material.color.MaterialColors;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.gson.Gson;
 import com.limelight.DebugInfoActivity;
 import com.limelight.CreditsActivity;
@@ -476,10 +477,11 @@ public class StreamSettings extends AppCompatActivity {
                     (event.getSource() & android.view.InputDevice.SOURCE_JOYSTICK) != 0;
         }
 
-        private final class ControllerShortcutCaptureDialog extends AlertDialog {
+        private final class ControllerShortcutCaptureDialog {
             private final Preference preference;
             private final String modifierKey;
             private final String activatorKey;
+            private final AlertDialog dialog;
             private int firstKey = KeyEvent.KEYCODE_UNKNOWN;
             private int bridgePreviousFlags;
             private final DualSenseBridge.InputListener bridgeInputListener = input -> {
@@ -498,55 +500,49 @@ public class StreamSettings extends AppCompatActivity {
             private ControllerShortcutCaptureDialog(Preference preference,
                                                     String modifierKey,
                                                     String activatorKey) {
-                super(requireContext());
                 this.preference = preference;
                 this.modifierKey = modifierKey;
                 this.activatorKey = activatorKey;
-                setTitle(getString(R.string.controller_shortcut_capture_title,
-                        preference.getTitle()));
-                setMessage(getString(R.string.controller_shortcut_capture_first));
-                setButton(BUTTON_NEGATIVE, getString(android.R.string.cancel),
-                        (dialog, which) -> dismiss());
-            }
-
-            @Override
-            public boolean dispatchKeyEvent(KeyEvent event) {
-                if (!isControllerShortcutKey(event)) {
-                    return super.dispatchKeyEvent(event);
-                }
-
-                // Consume both down and up before AlertDialog can use D-pad buttons
-                // for focus navigation. Only the first non-repeated down is captured.
-                if (event.getAction() != KeyEvent.ACTION_DOWN ||
-                        event.getRepeatCount() != 0) {
+                dialog = new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(getString(R.string.controller_shortcut_capture_title,
+                                preference.getTitle()))
+                        .setMessage(R.string.controller_shortcut_capture_first)
+                        .setNegativeButton(android.R.string.cancel,
+                                (d, which) -> d.dismiss())
+                        .create();
+                // Intercept controller keys before the dialog can use them for focus
+                // navigation. Only the first non-repeated down is captured.
+                dialog.setOnKeyListener((d, keyCode, event) -> {
+                    if (!isControllerShortcutKey(event)) {
+                        return false;
+                    }
+                    if (event.getAction() != KeyEvent.ACTION_DOWN ||
+                            event.getRepeatCount() != 0) {
+                        return true;
+                    }
+                    captureKeyCode(keyCode);
                     return true;
-                }
-
-                captureKeyCode(event.getKeyCode());
-                return true;
+                });
+                dialog.setOnShowListener(d -> {
+                    bridgePreviousFlags = ControllerHandler.dualSenseButtonFlags(
+                            DualSenseBridge.getLatestInput());
+                    DualSenseBridge.addInputListener(bridgeInputListener);
+                });
+                dialog.setOnDismissListener(d ->
+                        DualSenseBridge.removeInputListener(bridgeInputListener));
             }
 
-            @Override
-            protected void onStart() {
-                super.onStart();
-                bridgePreviousFlags = ControllerHandler.dualSenseButtonFlags(
-                        DualSenseBridge.getLatestInput());
-                DualSenseBridge.addInputListener(bridgeInputListener);
-            }
-
-            @Override
-            protected void onStop() {
-                DualSenseBridge.removeInputListener(bridgeInputListener);
-                super.onStop();
+            private void show() {
+                dialog.show();
             }
 
             private void captureKeyCode(int keyCode) {
-                if (!isShowing()) {
+                if (!dialog.isShowing()) {
                     return;
                 }
                 if (firstKey == KeyEvent.KEYCODE_UNKNOWN) {
                     firstKey = keyCode;
-                    setMessage(getString(R.string.controller_shortcut_capture_second,
+                    dialog.setMessage(getString(R.string.controller_shortcut_capture_second,
                             KeyEvent.keyCodeToString(keyCode).replace("KEYCODE_", "")));
                 }
                 else if (firstKey == keyCode) {
@@ -557,7 +553,7 @@ public class StreamSettings extends AppCompatActivity {
                     Toast.makeText(requireContext(),
                             R.string.controller_shortcut_duplicate, Toast.LENGTH_SHORT).show();
                     firstKey = KeyEvent.KEYCODE_UNKNOWN;
-                    setMessage(getString(R.string.controller_shortcut_capture_first));
+                    dialog.setMessage(getString(R.string.controller_shortcut_capture_first));
                 }
                 else {
                     getPrefs().edit()
@@ -565,7 +561,7 @@ public class StreamSettings extends AppCompatActivity {
                             .putInt(activatorKey, keyCode)
                             .apply();
                     updateControllerShortcutSummary(preference, modifierKey, activatorKey);
-                    dismiss();
+                    dialog.dismiss();
                 }
             }
 
