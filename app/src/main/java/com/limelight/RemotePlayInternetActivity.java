@@ -36,7 +36,9 @@ import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.widget.NestedScrollView;
 
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -1272,32 +1274,218 @@ public class RemotePlayInternetActivity extends AppCompatActivity
         }
         final RegisteredConsoleStore.RegisteredConsole matchedSaved = saved;
         final PlayStationLanDiscovery.DiscoveredConsole lanMatch = findCachedLanMatch(device, isPs5);
-        final String resolvedLocalIp = (lanMatch != null && !TextUtils.isEmpty(lanMatch.address))
+        final boolean foundOnLanNow = lanMatch != null && !TextUtils.isEmpty(lanMatch.address);
+        final String resolvedLocalIp = foundOnLanNow
                 ? lanMatch.address
                 : (matchedSaved != null && !TextUtils.isEmpty(matchedSaved.hostAddress)
                         ? matchedSaved.hostAddress
                         : null);
-        String pairedStatus = (matchedSaved != null && !TextUtils.isEmpty(matchedSaved.registKeyHex))
-                ? "Registered (PSN key saved)"
-                : "Auto-registers via PSN token (no 8-digit code needed)";
+        final boolean registered = matchedSaved != null && !TextUtils.isEmpty(matchedSaved.registKeyHex);
 
-        String message = "Console: " + name + "\n"
-                + "Platform: " + platform + "\n"
-                + "Remote Play: " + rpState + "\n"
-                + "Device ID: " + duidPreview + "\n"
-                + (resolvedLocalIp != null ? "Local IP: " + resolvedLocalIp + " (discovered on LAN)\n" : "Local IP: auto-scan on connect\n")
-                + "Pairing: " + pairedStatus + "\n\n"
-                + getString(R.string.internet_remote_play_cloud_console_note);
+        final BottomSheetDialog dialog = new BottomSheetDialog(this);
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        int gutter = dp(24);
+        sheet.setPadding(gutter, dp(10), gutter, dp(8));
 
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(name)
-                .setMessage(message)
-                .setPositiveButton("Connect over PSN", (d, which) ->
-                        launchPsnStream(device, isPs5, matchedSaved))
-                .setNeutralButton("Connect over Local IP", (d, which) ->
-                        connectLocalIpWithAutoDiscovery(device, isPs5, matchedSaved, resolvedLocalIp))
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+        // Material 3 drag handle (BottomSheetDialog does not draw one itself).
+        View handle = new View(this);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setCornerRadius(dp(2));
+        handleBg.setColor((colorOnSurfaceVariant & 0x00FFFFFF) | 0x66000000);
+        handle.setBackground(handleBg);
+        handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(32), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(18);
+        sheet.addView(handle, handleLp);
+
+        TextView heading = new TextView(this);
+        heading.setText(name);
+        heading.setTextSize(24);
+        heading.setLetterSpacing(-0.01f);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.setTextColor(colorOnSurface);
+        ViewCompat.setAccessibilityHeading(heading, true);
+        sheet.addView(heading);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(platform + "  ·  " + rpState);
+        subtitle.setTextSize(14);
+        subtitle.setTextColor(colorOnSurfaceVariant);
+        subtitle.setPadding(0, dp(4), 0, 0);
+        sheet.addView(subtitle);
+
+        if (!device.remotePlayEnabled)
+        {
+            TextView warning = new TextView(this);
+            warning.setText(R.string.internet_remote_play_sheet_rp_disabled_warning);
+            warning.setTextSize(13);
+            warning.setTextColor(colorOnWarningContainer);
+            warning.setLineSpacing(dp(2), 1f);
+            warning.setPadding(dp(14), dp(12), dp(14), dp(12));
+            GradientDrawable warningBg = new GradientDrawable();
+            warningBg.setColor(colorWarningContainer);
+            warningBg.setCornerRadius(getResources().getDimensionPixelSize(R.dimen.m3_corner_card_nested));
+            warning.setBackground(warningBg);
+            LinearLayout.LayoutParams warningLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            warningLp.topMargin = dp(14);
+            sheet.addView(warning, warningLp);
+        }
+
+        LinearLayout statusBox = new LinearLayout(this);
+        statusBox.setOrientation(LinearLayout.VERTICAL);
+        statusBox.setPadding(dp(16), dp(14), dp(16), dp(12));
+        GradientDrawable statusBg = new GradientDrawable();
+        statusBg.setColor(colorSurfaceContainer);
+        statusBg.setCornerRadius(getResources().getDimensionPixelSize(R.dimen.m3_corner_card_nested));
+        statusBox.setBackground(statusBg);
+
+        String localNetworkValue;
+        if (foundOnLanNow)
+        {
+            localNetworkValue = getString(R.string.internet_remote_play_sheet_local_found, resolvedLocalIp);
+        }
+        else if (resolvedLocalIp != null)
+        {
+            localNetworkValue = getString(R.string.internet_remote_play_sheet_local_saved, resolvedLocalIp);
+        }
+        else
+        {
+            localNetworkValue = getString(R.string.internet_remote_play_sheet_local_unknown);
+        }
+        addSheetStatusRow(statusBox,
+                getString(R.string.internet_remote_play_sheet_local_network), localNetworkValue);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(colorOutlineVariant);
+        LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        dividerLp.topMargin = dp(10);
+        dividerLp.bottomMargin = dp(10);
+        statusBox.addView(divider, dividerLp);
+
+        addSheetStatusRow(statusBox,
+                getString(R.string.internet_remote_play_sheet_pairing),
+                registered
+                        ? getString(R.string.internet_remote_play_sheet_pairing_registered)
+                        : getString(R.string.internet_remote_play_sheet_pairing_auto));
+
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        statusLp.topMargin = dp(18);
+        sheet.addView(statusBox, statusLp);
+
+        TextView note = new TextView(this);
+        note.setText(R.string.internet_remote_play_cloud_console_note);
+        note.setTextSize(13);
+        note.setTextColor(colorOnSurfaceVariant);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(0, dp(14), 0, dp(4));
+        sheet.addView(note);
+
+        MaterialButton psnButton = sheetActionButton(
+                getString(R.string.internet_remote_play_sheet_connect_psn),
+                ButtonVariant.PRIMARY,
+                R.drawable.ic_cloud,
+                colorOnPrimary,
+                v -> {
+                    dialog.dismiss();
+                    launchPsnStream(device, isPs5, matchedSaved);
+                });
+        LinearLayout.LayoutParams psnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        psnLp.topMargin = dp(10);
+        sheet.addView(psnButton, psnLp);
+        sheet.addView(sheetSupportingText(
+                getString(R.string.internet_remote_play_sheet_connect_psn_support)));
+
+        MaterialButton localButton = sheetActionButton(
+                getString(R.string.internet_remote_play_sheet_connect_local),
+                ButtonVariant.TONAL,
+                R.drawable.ic_wifi,
+                colorOnSecondaryContainer,
+                v -> {
+                    dialog.dismiss();
+                    connectLocalIpWithAutoDiscovery(device, isPs5, matchedSaved, resolvedLocalIp);
+                });
+        LinearLayout.LayoutParams localLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        localLp.topMargin = dp(14);
+        sheet.addView(localButton, localLp);
+        sheet.addView(sheetSupportingText(getString(resolvedLocalIp != null
+                ? R.string.internet_remote_play_sheet_connect_local_support_found
+                : R.string.internet_remote_play_sheet_connect_local_support_scan)));
+
+        MaterialButton cancelButton = styledPillButton(
+                getString(android.R.string.cancel), ButtonVariant.OUTLINED, v -> dialog.dismiss());
+        cancelButton.setTextColor(colorPrimary);
+        cancelButton.setStrokeWidth(0);
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cancelLp.gravity = Gravity.CENTER_HORIZONTAL;
+        cancelLp.topMargin = dp(10);
+        sheet.addView(cancelButton, cancelLp);
+
+        TextView consoleId = new TextView(this);
+        consoleId.setText(getString(R.string.internet_remote_play_sheet_console_id, duidPreview));
+        consoleId.setTextSize(11);
+        consoleId.setTypeface(Typeface.MONOSPACE);
+        consoleId.setTextColor(colorOnSurfaceVariant);
+        consoleId.setGravity(Gravity.CENTER_HORIZONTAL);
+        consoleId.setPadding(0, dp(8), 0, dp(8));
+        sheet.addView(consoleId);
+
+        NestedScrollView scroller = new NestedScrollView(this);
+        scroller.setFillViewport(false);
+        scroller.addView(sheet, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        dialog.setContentView(scroller);
+        dialog.show();
+    }
+
+    private void addSheetStatusRow(@NonNull LinearLayout parent, @NonNull String label, @NonNull String value)
+    {
+        TextView labelView = new TextView(this);
+        labelView.setText(label.toUpperCase(Locale.US));
+        labelView.setTextSize(11);
+        labelView.setLetterSpacing(0.08f);
+        labelView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        labelView.setTextColor(colorOnSurfaceVariant);
+        parent.addView(labelView);
+
+        TextView valueView = new TextView(this);
+        valueView.setText(value);
+        valueView.setTextSize(14);
+        valueView.setTextColor(colorOnSurface);
+        valueView.setLineSpacing(dp(1), 1f);
+        valueView.setPadding(0, dp(3), 0, 0);
+        parent.addView(valueView);
+    }
+
+    private MaterialButton sheetActionButton(String value, ButtonVariant variant, int iconRes,
+                                             int iconTint, View.OnClickListener action)
+    {
+        MaterialButton button = styledPillButton(value, variant, action);
+        button.setMinHeight(dp(56));
+        button.setIconResource(iconRes);
+        button.setIconSize(dp(20));
+        button.setIconPadding(dp(10));
+        button.setIconGravity(MaterialButton.ICON_GRAVITY_START);
+        button.setIconTint(ColorStateList.valueOf(iconTint));
+        return button;
+    }
+
+    private TextView sheetSupportingText(String value)
+    {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextSize(12);
+        text.setTextColor(colorOnSurfaceVariant);
+        text.setLineSpacing(dp(1), 1f);
+        text.setPadding(dp(6), dp(6), dp(6), 0);
+        return text;
     }
 
     private void launchPsnStream(@NonNull PsnTokenProvider.PsnConsoleDevice device,

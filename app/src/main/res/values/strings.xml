@@ -1124,6 +1124,20 @@
     <string name="internet_remote_play_log_subtitle">Sign-in and PSN console lookup events</string>
     <string name="internet_remote_play_cloud_console_title">Connect to PlayStation</string>
     <string name="internet_remote_play_cloud_console_note">Choose how to connect using your PSN Remote Play token. No 8-digit code is needed—Artemis registers automatically with your console through PlayStation Network.</string>
+    <string name="internet_remote_play_sheet_local_network">Local network</string>
+    <string name="internet_remote_play_sheet_local_found">%1$s · found on your Wi-Fi</string>
+    <string name="internet_remote_play_sheet_local_saved">%1$s · last saved address</string>
+    <string name="internet_remote_play_sheet_local_unknown">Not found yet · Artemis scans when you connect</string>
+    <string name="internet_remote_play_sheet_pairing">Pairing</string>
+    <string name="internet_remote_play_sheet_pairing_registered">Registered · key saved on this device</string>
+    <string name="internet_remote_play_sheet_pairing_auto">Automatic over PSN · no code needed</string>
+    <string name="internet_remote_play_sheet_connect_psn">Connect over PSN</string>
+    <string name="internet_remote_play_sheet_connect_psn_support">Wakes the console through PlayStation Network · works away from home</string>
+    <string name="internet_remote_play_sheet_connect_local">Connect over Local IP</string>
+    <string name="internet_remote_play_sheet_connect_local_support_found">Same Wi-Fi · keeps video and input on your network</string>
+    <string name="internet_remote_play_sheet_connect_local_support_scan">Same Wi-Fi · finds the console, or asks for its IP</string>
+    <string name="internet_remote_play_sheet_rp_disabled_warning">Remote Play is turned off on this console. Turn it on in the console settings before connecting.</string>
+    <string name="internet_remote_play_sheet_console_id">Console ID %1$s</string>
     <string name="psn_login_title">Sign in to PlayStation Network</string>
     <string name="psn_login_paste_title">Paste PSN redirect URL</string>
     <string name="psn_login_paste_message">After signing in to Sony in your browser, copy the full redirect URL (https://remoteplay.dl.playstation.net/remoteplay/redirect?code=…) or just the code value and paste it here.</string>
