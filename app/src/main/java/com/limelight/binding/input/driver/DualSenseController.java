@@ -47,6 +47,17 @@ public final class DualSenseController extends AbstractController {
         return active != null && active.running.get();
     }
 
+    /**
+     * Returns the USB device owned by the running raw DualSense driver, or null
+     * when no raw DualSense session is active. Callers that route audio or HID
+     * output for this driver should target this device instead of relying on
+     * UsbManager.deviceList order when several DualSense pads are attached.
+     */
+    public static UsbDevice getActiveDevice() {
+        DualSenseController active = activeController;
+        return active != null && active.running.get() ? active.device : null;
+    }
+
     public static long getActiveInputPacketCount() {
         DualSenseController active = activeController;
         return active != null ? active.inputPacketCount : 0;

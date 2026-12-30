@@ -284,9 +284,11 @@ object DualSenseAudioBridge {
 
     private fun ensureUsbRoute() {
         if (mode == "off") return
-        val device = usbManager.deviceList.values.firstOrNull {
-            it.vendorId == SONY_VENDOR_ID && it.productId in DUALSENSE_PRODUCT_IDS
-        } ?: return
+        val device = DualSenseUsbRouteSelector.pick(
+            usbManager.deviceList.values,
+            DualSenseController.getActiveDevice()?.deviceName,
+            { it.vendorId == SONY_VENDOR_ID && it.productId in DUALSENSE_PRODUCT_IDS },
+            { it.deviceName }) ?: return
         if (!usbManager.hasPermission(device)) {
             DualSenseWiredOutput.requestUsbPermissionIfNeeded()
             return

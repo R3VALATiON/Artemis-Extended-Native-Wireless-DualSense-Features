@@ -448,9 +448,11 @@ object DualSenseWiredOutput {
         effect?.copyInto(report, offset, 0, minOf(11, effect.size))
     }
 
-    private fun findDevice(): UsbDevice? = usbManager.deviceList.values.firstOrNull {
-        isDirectDualSense(it.vendorId, it.productId)
-    }
+    private fun findDevice(): UsbDevice? = DualSenseUsbRouteSelector.pick(
+        usbManager.deviceList.values,
+        DualSenseController.getActiveDevice()?.deviceName,
+        { isDirectDualSense(it.vendorId, it.productId) },
+        { it.deviceName })
 
     private fun requestPermission(device: UsbDevice) {
         requestUsbPermissionIfNeeded()
