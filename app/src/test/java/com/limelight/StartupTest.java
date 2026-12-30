@@ -50,11 +50,15 @@ public class StartupTest {
 
     @Test
     public void testApplicationStartup() {
-        // Test ArtemisApplication creation and initialization
-        ArtemisApplication app = new ArtemisApplication();
-        app.onCreate();
+        // Robolectric instantiates the manifest-declared application with a real attached base
+        // context and runs its onCreate(). Constructing "new ArtemisApplication()" by hand leaves
+        // mBase null, so every Context call inside onCreate() (dynamic colours, preference stores)
+        // throws before the application logic under test is reached.
+        assertTrue("Manifest application should be ArtemisApplication",
+                ApplicationProvider.getApplicationContext() instanceof ArtemisApplication);
 
-        // Verify ProfilesManager was initialized
+        // Robolectric has already run ArtemisApplication.onCreate(); verify it initialised the
+        // profile manager for this process.
         ProfilesManager manager = ProfilesManager.getInstance();
         assertNotNull("ProfilesManager should be initialized", manager);
         assertNotNull("ProfilesManager should have loaded profiles", manager.getProfiles());

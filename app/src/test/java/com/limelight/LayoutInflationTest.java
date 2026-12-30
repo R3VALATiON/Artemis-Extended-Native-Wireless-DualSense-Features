@@ -25,8 +25,10 @@ public class LayoutInflationTest {
     @Test
     public void allLayoutsInflateSuccessfully() throws IllegalAccessException {
         Context base = ApplicationProvider.getApplicationContext();
-        Context context = new androidx.appcompat.view.ContextThemeWrapper(base,
-                androidx.appcompat.R.style.Theme_AppCompat);
+        // Every layout in this app is authored against AppTheme (Material 3), which defines
+        // attributes such as ?attr/colorSurface. Plain Theme.AppCompat does not, so inflating
+        // with it fails before the layout itself is even exercised.
+        Context context = new androidx.appcompat.view.ContextThemeWrapper(base, R.style.AppTheme);
         for (int layoutId : getAllLayoutResourceIds()) {
             try {
                 LayoutInflater.from(context).inflate(layoutId, null);
